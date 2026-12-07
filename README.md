@@ -1,0 +1,1 @@
+Relay is a self-hostable outbound webhook delivery engine written in Go, designed to provide durable event acceptance, controlled retries, workload isolation, and observable delivery recovery for SaaS and API platforms.
