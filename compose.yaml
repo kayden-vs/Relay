@@ -1,0 +1,23 @@
+name: relay-dev
+services:
+  postgres:
+    image: postgres:18.7-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35
+    environment:
+      POSTGRES_USER: relay
+      POSTGRES_DB: relay
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets: [db_password]
+    ports:
+      - "127.0.0.1:${RELAY_DB_PORT:-55432}:5432"
+    volumes:
+      - data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "relay", "-d", "relay"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+volumes:
+  data:
+secrets:
+  db_password:
+    file: ${RELAY_DB_PASSWORD_FILE:-./.dev/postgres-password}

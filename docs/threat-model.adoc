@@ -1,0 +1,13 @@
+= Initial threat model
+
+V0 trusts the local operator, OS account and Docker daemon. The assets are the database password, schema and persistent development volume. Both probe listeners and the published database port bind to loopback. The probes return status only. Restrict host access, keep the generated password file private, and use synthetic data. The local database user can run DDL. A shared host, remote database or internet-facing service requires a new privilege and transport review.
+
+== Controls at the V1 boundary
+
+* A malicious or confused publisher could name another merchant's endpoint or guess an event ID. Authenticate a project-scoped high-entropy API token, store its verifier, and enforce ownership in queries and composite database constraints. Return the same missing-resource response for inaccessible records.
+* Approved hostnames can resolve to prohibited addresses later. Validate DNS results at dial time for IPv4 and IPv6, pin the vetted address for that connection, verify TLS against the original hostname, disable redirects and environment proxy routing, and restrict deployment egress. Deny loopback, private, link-local, reserved and metadata destinations. Limit fixture exceptions to explicitly configured local peers.
+* An old endpoint version or revoked key could still exist. Recheck current authorization before every dispatch. A request already in flight can complete. An unavailable signing key blocks dispatch.
+* An operator mounts a read-only signing registry at /run/secrets/relay/signing/<project-uuid>/<key-uuid>. Both components are operator-issued canonical IDs. Resolve only within the owning project under this root, prevent symlink/path escape, and restrict file access to the worker. A logical endpoint holds active key references. Record only the key ID on the attempt. Keep publisher tokens and database passwords separate.
+* Slow peers and floods can consume sockets, pending work and storage. Enforce the contract's admission ceilings, HTTP limits, timeouts and bounded pools. Keep payloads, tokens and secret material out of logs. A signature proves integrity and origin to a verifier with the shared secret. Replays still need timestamp checks and event deduplication.
+
+Before V6 exposure, verify least-privilege credentials, administrative access, egress policy and a backup restore. Restoring an old snapshot can replay sends or lose newer acceptance records. Establish recovery objectives and reconcile with producers and receivers before re-enabling dispatch.

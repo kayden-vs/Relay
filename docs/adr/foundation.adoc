@@ -1,0 +1,34 @@
+= Foundation decisions
+:revdate: 2026-12-09
+
+== 001. PostgreSQL owns the queue and the record
+
+A future acceptance commit must make identity, payload and delivery intent durable together. PostgreSQL can enforce this inside one transaction. A separate broker adds a dual-write or outbox protocol at this boundary. The cost is contention and maintenance on queue tables, to be measured once work exists.
+
+== 002. One binary, two long-running roles
+
+API and worker share a module, schema and release. They have different lifetimes and resource demands. Independent processes let a worker restart without restarting ingress. The database carries committed work between them. An RPC handoff would add an availability dependency and still need durable storage. One combined process would couple scaling and restarts.
+
+== 003. Deduplicate byte-sensitive submissions
+
+Use a project-scoped producer key and a length-delimited fingerprint of stable inputs. A matching retry can recover the first response. Semantic JSON normalization would require a new equivalence contract for numbers, formatting and encoding. Producers must retain the bytes they originally submitted.
+
+== 004. Keep event identity through retry and redrive
+
+The event identifies the occurrence. Deliveries and attempts identify work. A fresh event ID per retry would defeat receiver deduplication. Persisting one encoded envelope costs storage and preserves exactly what was signed.
+
+== 005. Restrict destinations
+
+Start with operator-approved endpoints in controlled environments. Current policy can block an old pinned destination. Permitting public, arbitrary URLs would turn the dispatcher into a proxy and demand a broader abuse-control system.
+
+== 006. Operator-managed secrets
+
+Keep scoped references in PostgreSQL and load signing material from a mounted registry at dispatch. A database leak then reveals references. A managed vault is an alternative when deployment needs centralized rotation and audit. Mounted files require reliable distribution, permission management and explicit revocation.
+
+== 007. Tool and schema baseline
+
+Use the repository's Go 1.27.4, pgx v5.13.0 through database/sql and Goose v3.30.2 as an embedded SQL migration library. This gives probes and migrations one driver and pool. Embedding removes the working-directory dependency at migration time. A handwritten version runner would also need transaction, history and locking behavior. The initial migration creates only projects, the root ownership boundary. Goose maintains its own history and serializes migration runs with a PostgreSQL advisory lock.
+
+Use PostgreSQL 18.7 on Bookworm, pinned by multi-platform digest in compose.yaml. The versioned image has a persistent parent mount at /var/lib/postgresql. Each process has a four-connection ceiling. govulncheck v1.10.0 is a build-time tool. Review patches and vulnerability data when updating pins and rerun smoke checks. CI action revisions are pinned in the workflow.
+
+Upstream references: https://go.dev/dl/[Go releases], https://pkg.go.dev/github.com/jackc/pgx/v5[pgx], https://pressly.github.io/goose/documentation/provider/[Goose provider], https://www.postgresql.org/support/versioning/[PostgreSQL support], https://hub.docker.com/_/postgres[image layout], https://go.dev/doc/security/vuln/[Go vulnerability checks].

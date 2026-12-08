@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+set -euo pipefail
+tmp=$(mktemp -d)
+project="relay-test-$(openssl rand -hex 6)"
+compose=(docker compose -p "$project")
+pids=()
+cleanup() {
+  for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
+  wait || true
+  "${compose[@]}" down -v --timeout 5
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+export RELAY_DB_PORT=55439 RELAY_DB_PASSWORD_FILE="$tmp/password"
+(umask 077; openssl rand -hex 32 > "$RELAY_DB_PASSWORD_FILE")
+"${compose[@]}" up -d --wait --wait-timeout 90
+RELAY_LISTEN_ADDR=127.0.0.1:18080 bin/relay api & pids+=("$!")
+RELAY_LISTEN_ADDR=127.0.0.1:18081 bin/relay worker & pids+=("$!")
+check() {
+  local path=$1 expected=$2 port code
+  for port in 18080 18081; do
+    for _ in {1..30}; do
+      kill -0 "${pids[@]}"
+      code=$(curl --noproxy '*' -s --max-time 3 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/$path") || true
+      [[ $code == "$expected" ]] && break
+      sleep 0.2
+    done
+    [[ $code == "$expected" ]] || { echo "$port/$path expected $expected, got $code" >&2; return 1; }
+  done
+  echo "both roles /$path $expected"
+}
+check livez 200
+check readyz 503
+bin/relay migrate
+bin/relay migrate
+check readyz 200
+sql() { "${compose[@]}" exec -T postgres psql -Xv ON_ERROR_STOP=1 -U relay -d relay -c "$1"; }
+sql "INSERT INTO goose_db_version(version_id,is_applied) VALUES(2,true)"
+check readyz 503
+sql "DELETE FROM goose_db_version WHERE version_id=2"
+check readyz 200
+"${compose[@]}" stop postgres
+check livez 200
+check readyz 503
+"${compose[@]}" up -d --wait --wait-timeout 90
+check readyz 200

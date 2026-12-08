@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -eu
+umask 077
+mkdir -p .dev
+password=.dev/postgres-password
+if [[ ! -e $password ]]; then
+  tmp=$(mktemp .dev/password.XXXXXX)
+  trap 'rm -f "$tmp"' EXIT
+  openssl rand -hex 32 > "$tmp"
+  ln "$tmp" "$password"
+fi
+test -s "$password"

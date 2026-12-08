@@ -1,0 +1,42 @@
+= Relay ownership and delivery contract
+
+== Scope and glossary
+
+V0 exposes only the probes. The following contract governs future implementation. One authenticated *project* owns its publisher keys and idempotency namespace. Its *recipients* group independently managed customers, such as merchants. A recipient owns logical *endpoints*. An immutable *endpoint version* describes where a particular accepted delivery will go. Database ownership constraints must tie every related object to its project and recipient.
+
+An *event* is an immutable occurrence. A *delivery* is one run targeting an endpoint version. An *attempt* reserves one application-level send and has its own ID and lease generation. A later redrive creates a new delivery for the same event.
+
+== Acceptance and failure model
+
+V1 will return 202 after a single synchronous PostgreSQL commit records the project-scoped key and fingerprint, immutable event and exact envelope bytes, one delivery pinned to the selected endpoint version, and required admission accounting. Keep fsync and synchronous_commit on. Committed storage can survive a process crash with the volume intact. Disk loss and regional availability require separate recovery work.
+
+Authenticate the project and verify ownership before returning any result. For a fingerprint, hash (SHA-256) four fields in order, each prefixed with its unsigned 64-bit big-endian byte length. They are the API version string (v1), canonical recipient ID, canonical logical endpoint ID (lowercase UUID text), and exact submitted JSON body bytes. Changes in whitespace can conflict. Exclude credentials, tracing, receive time and resolved configuration. A project/key unique constraint arbitrates concurrent requests. A matching replay returns the original IDs, even after a URL edit or full quota. A different fingerprint returns 409. After a lost commit response the producer retries the original key and bytes.
+
+Generate the event ID once. Persist the encoded envelope with ID, type, schema version, occurrence time and data once. Standard Webhooks uses that stable message ID with a fresh attempt timestamp and signature over the exact bytes. Receivers deduplicate business effects by event ID within their processing namespace.
+
+== Delivery and recovery
+
+A short claim transaction allocates an attempt and lease. After commit the worker may send HTTP. Completion uses a separate transaction conditional on current lease generation. Expiry makes the lease reclaimable. Whichever of completion or reclamation locks and transitions the current generation first wins. A stale result can add an idempotent historical observation only. A missing result after a crash leaves the remote effect unknown. A receiver can therefore see duplicates even when each database transition is correct.
+
+Pending work becomes leased when due. Retry returns it to pending with a persisted due time. Disabled endpoints, missing keys and denied destinations block work. Authorized correction or bounded re-evaluation can release it, with operator review for egress denials. Blocked work still ages. Acknowledged, exhausted and cancelled are terminal. An observed final 2xx acknowledges HTTP receipt. Bound any diagnostic body read independently. Redirects and most 4xx end the run. Retry 408, 429, 5xx, network errors and TLS verification failures within budget. Honor a valid Retry-After as a minimum or expire the delivery. Never relax TLS to recover.
+
+== Frozen development profile for later stages
+
+These are implementation inputs for their named stages. V0 has no submission, dispatch, cleanup or retention timer.
+
+[cols="1,2"]
+|===
+|V1 ingress and egress |128 KiB input, 64 KiB final envelope including metadata. Reject oversize work before commit.
+|V1 deadlines |10 s total HTTP budget including up to 2 s dial, 3 s TLS and 5 s response headers. Cap each attempt at remaining lifetime. Lease 30 s with a 5 s normal result-write allowance.
+|V1 scheduling |4 worker slots, claim at most the free slots. Poll every 250–500 ms when idle. Persist jittered exponential backoff starting at 5 s, capped at 1 h before applying Retry-After.
+|V1 finite work |16 allocated attempts including unknown outcomes. Deadline is the earlier of 24 h from run creation and original payload expiry. Default response capture 0 bytes, maximum configured excerpt 1 KiB.
+|V1 admission |Per project 1,000 outstanding deliveries, 10,000 retained events, 64 MiB retained payload. Instance ceilings 5,000 outstanding, 50,000 retained and 256 MiB. Local provisioning ceilings 10 projects, 100 recipients per project, 10 endpoints per recipient. Check limits atomically. Success releases outstanding capacity while retained bytes still count.
+|V2 producer and receiver |Producer retries for 7 days from creation then holds for review. Receiver deduplicates 35 days from first observation. Signature freshness tolerance 5 minutes with synchronized clocks.
+|V4 retention |Payload expires 7 days from original acceptance. Attempt details persist 14 days after terminal state. Identity tombstones and idempotency last at least 30 days from acceptance and longer while referenced. Redrive stays within original payload lifetime.
+|===
+
+V1 must validate configured sizes, finite positive budgets, sub-timeouts within the attempt deadline, lease margin, claim capacity and quota relationships when introducing these controls. Persist deadlines from V1. Automatic deletion begins in V4. Changes to a retry or retention window require checking the other windows together.
+
+== Non-goals
+
+Strict ordering, exactly-once receiver effects, unlimited retries or replay, public destination registration, payment processing and regional failover are outside the core contract. Capacity and fairness need measured evidence in later stages.

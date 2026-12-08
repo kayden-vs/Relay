@@ -1,0 +1,104 @@
+openapi: 3.1.0
+info:
+  title: Relay
+  version: 0.1.0
+  description: >-
+    Only health probes run in V0. Operations marked x-stage V1 are proposed.
+    The trusted operator will provision a project, recipient and endpoint, attach
+    a project-scoped signing-key reference and issue/revoke publisher keys via a
+    local CLI. Provisioning requires operator access and has no public HTTP route.
+paths:
+  /livez:
+    get:
+      summary: Process liveness, available on either role
+      responses:
+        '200': {description: Process is answering}
+  /readyz:
+    get:
+      summary: Dependency and schema readiness, available on either role
+      responses:
+        '200': {description: Compatible database available}
+        '503': {description: Database or required schema unavailable}
+  /v1/recipients/{recipientID}/endpoints/{endpointID}/events:
+    parameters:
+      - {name: recipientID, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: endpointID, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      x-stage: V1
+      summary: Submit one event to an owned logical endpoint
+      security: [{publisher: []}]
+      parameters:
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 1}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type, schema_version, occurred_at, data]
+              properties:
+                type: {type: string}
+                schema_version: {type: string}
+                occurred_at: {type: string, format: date-time}
+                data: {type: object}
+      responses:
+        '202':
+          description: Committed acceptance including original identities on replay
+          headers:
+            Idempotent-Replay: {schema: {type: boolean}, description: True for a matching retry}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [event_id, delivery_id]
+                properties:
+                  event_id: {type: string, format: uuid}
+                  delivery_id: {type: string, format: uuid}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '413': {$ref: '#/components/responses/Error'}
+        '429': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+  /v1/events/{id}:
+    get:
+      x-stage: V1
+      summary: Inspect the authenticated project's event and delivery IDs
+      security: [{publisher: []}]
+      parameters: [{$ref: '#/components/parameters/ID'}]
+      responses:
+        '200': {description: Immutable event metadata and original targets}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+  /v1/deliveries/{id}:
+    get:
+      x-stage: V1
+      summary: Inspect owned delivery state and its attempt observations
+      security: [{publisher: []}]
+      parameters: [{$ref: '#/components/parameters/ID'}]
+      responses:
+        '200': {description: Delivery state and history including unknown outcomes}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+components:
+  securitySchemes:
+    publisher: {type: http, scheme: bearer}
+  parameters:
+    ID: {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+  responses:
+    Error:
+      description: >-
+        invalid_request (400), unauthorized (401), not_found including inaccessible
+        objects (404), idempotency_conflict or endpoint_disabled (409),
+        payload_too_large (413), quota_exceeded (429), unavailable (503).
+        Retry an ambiguous submission with the same key and exact bytes.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [code]
+            properties:
+              code: {type: string}
