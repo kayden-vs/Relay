@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+tmp=$(mktemp -d)
+project="relay-image-$(openssl rand -hex 6)"
+compose=(docker compose -p "$project" -f compose.yaml -f deploy/engine.yaml --profile engine)
+cleanup() {
+  "${compose[@]}" down -v --timeout 5
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+umask 077
+export RELAY_DB_PORT=55442 RELAY_DB_PASSWORD_FILE="$tmp/password" RELAY_SIGNING_ROOT="$tmp/signing"
+export RELAY_UID="$(id -u)" RELAY_GID="$(id -g)"
+openssl rand -hex 32 > "$RELAY_DB_PASSWORD_FILE"
+mkdir "$RELAY_SIGNING_ROOT"
+"${compose[@]}" up -d --build worker api
+for service in api worker; do
+  port=8080
+  if [[ $service == worker ]]; then port=8081; fi
+  container=$("${compose[@]}" ps -q "$service")
+  probe=(docker run --rm --network "container:$container" curlimages/curl:8.12.1)
+  "${probe[@]}" -fsS --noproxy '*' --retry 3 --retry-all-errors "http://127.0.0.1:$port/readyz"
+  "${probe[@]}" -fsS --noproxy '*' "http://127.0.0.1:$port/metrics" | grep 'relay_db_pool_waits_total '
+done

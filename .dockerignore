@@ -1,0 +1,9 @@
+**
+!cmd/
+!cmd/relay/
+!cmd/relay/*.go
+!migrations/
+!migrations/*.go
+!migrations/*.sql
+!go.mod
+!go.sum

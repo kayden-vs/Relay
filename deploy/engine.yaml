@@ -1,0 +1,35 @@
+# Linux host networking preserves the loopback-only API and worker policy.
+x-engine: &engine
+  build: .
+  image: relay:local
+  profiles: [engine]
+  network_mode: host
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  user: "${RELAY_UID:-65532}:${RELAY_GID:-65532}"
+  environment:
+    RELAY_DB_PASSWORD_FILE: /run/secrets/db_password
+    RELAY_PROFILE:
+    RELAY_DB_PORT: "${RELAY_DB_PORT:-55432}"
+    RELAY_HTTPS_PEERS: "${RELAY_HTTPS_PEERS:-}"
+    RELAY_FIXTURE_PEERS: "${RELAY_FIXTURE_PEERS:-}"
+    OTEL_EXPORTER_OTLP_ENDPOINT: "${OTEL_EXPORTER_OTLP_ENDPOINT:-}"
+  secrets: [db_password]
+services:
+  migrate:
+    <<: *engine
+    command: [migrate]
+    depends_on:
+      postgres: {condition: service_healthy}
+  api:
+    <<: *engine
+    command: [api]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+  worker:
+    <<: *engine
+    command: [worker]
+    volumes: ["${RELAY_SIGNING_ROOT:-./.dev/signing}:/run/secrets/relay/signing:ro"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
