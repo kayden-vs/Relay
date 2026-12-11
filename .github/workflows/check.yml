@@ -16,3 +16,4 @@ jobs:
       - run: make check
       - run: make smoke
       - run: make vuln
+      - run: docker compose --profile demo run --build --rm payment-lab

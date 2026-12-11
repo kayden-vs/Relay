@@ -14,3 +14,10 @@ vuln:
 
 smoke: build
 	scripts/smoke
+
+.PHONY: lab
+DEMO_PYTHON ?= python3
+lab:
+	go test -c -o bin/relay-tests ./cmd/relay
+	go build -tags failurelab -o bin/relay-lab ./cmd/relay
+	$(DEMO_PYTHON) tests/scenarios/lab.py

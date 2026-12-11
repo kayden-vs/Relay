@@ -16,6 +16,17 @@ services:
       interval: 2s
       timeout: 2s
       retries: 30
+  payment-lab:
+    profiles: [demo]
+    build:
+      context: .
+      dockerfile: deploy/lab.Dockerfile
+    network_mode: none
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=512m
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
 volumes:
   data:
 secrets:

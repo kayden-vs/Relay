@@ -1,0 +1,15 @@
+**
+!cmd/
+!cmd/relay/
+!cmd/relay/*.go
+!migrations/
+!migrations/*.go
+!migrations/*.sql
+!go.mod
+!go.sum
+!demo/
+!demo/*.py
+!demo/requirements.txt
+!tests/
+!tests/scenarios/
+!tests/scenarios/*.py
