@@ -27,7 +27,7 @@ Keep scoped references in PostgreSQL and load signing material from a mounted re
 
 == 007. Tool and schema baseline
 
-Use the repository's Go 1.27.4, pgx v5.13.0 through database/sql and Goose v3.30.2 as an embedded SQL migration library. This gives probes and migrations one driver and pool. Embedding removes the working-directory dependency at migration time. A handwritten version runner would also need transaction, history and locking behavior. The initial migration creates only projects, the root ownership boundary. Goose maintains its own history and serializes migration runs with a PostgreSQL advisory lock.
+Use the repository's Go 1.27.5, pgx v5.13.0 through database/sql and Goose v3.30.2 as an embedded SQL migration library. This gives probes and migrations one driver and pool. Embedding removes the working-directory dependency at migration time. A handwritten version runner would also need transaction, history and locking behavior. The initial migration creates only projects, the root ownership boundary. Goose maintains its own history and serializes migration runs with a PostgreSQL advisory lock.
 
 Use PostgreSQL 18.7 on Bookworm, pinned by multi-platform digest in compose.yaml. The versioned image has a persistent parent mount at /var/lib/postgresql. Each process has a four-connection ceiling. govulncheck v1.10.0 is a build-time tool. Review patches and vulnerability data when updating pins and rerun smoke checks. CI action revisions are pinned in the workflow.
 
