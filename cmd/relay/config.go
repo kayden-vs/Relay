@@ -30,7 +30,7 @@ func validPort(port string) bool {
 
 func loadConfig(role string) (config, error) {
 	var cfg config
-	if role != "migrate" {
+	if role != "migrate" && role != "operator" {
 		defaultAddr := "127.0.0.1:8080"
 		if role == "worker" {
 			defaultAddr = "127.0.0.1:8081"
@@ -58,5 +58,7 @@ func loadConfig(role string) (config, error) {
 	if err != nil {
 		return cfg, errors.New("invalid PostgreSQL connection configuration")
 	}
+	cfg.db.RuntimeParams["synchronous_commit"] = "on"
+	cfg.db.RuntimeParams["statement_timeout"] = "5000"
 	return cfg, nil
 }

@@ -16,12 +16,13 @@ import (
 	"github.com/kayden-vs/Relay/migrations"
 	"github.com/pressly/goose/v3"
 	"github.com/pressly/goose/v3/lock"
+	"golang.org/x/net/netutil"
 )
 
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	if len(os.Args) != 2 {
-		log.Error("usage: relay api|worker|migrate")
+	if len(os.Args) < 2 || (os.Args[1] != "operator" && len(os.Args) != 2) {
+		log.Error("usage: relay api|worker|migrate|operator")
 		os.Exit(2)
 	}
 	role := os.Args[1]
@@ -34,8 +35,8 @@ func main() {
 }
 
 func run(ctx context.Context, role string, log *slog.Logger) error {
-	if role != "api" && role != "worker" && role != "migrate" {
-		return errors.New("expected api, worker or migrate")
+	if role != "api" && role != "worker" && role != "migrate" && role != "operator" {
+		return errors.New("expected api, worker, operator or migrate")
 	}
 	log = log.With("role", role)
 	cfg, err := loadConfig(role)
@@ -46,6 +47,11 @@ func run(ctx context.Context, role string, log *slog.Logger) error {
 	defer db.Close()
 	db.SetMaxOpenConns(4)
 	db.SetMaxIdleConns(2)
+	if role == "operator" {
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		return operator(ctx, db, os.Args[2:])
+	}
 	if role == "migrate" {
 		locker, err := lock.NewPostgresSessionLocker()
 		if err != nil {
@@ -80,8 +86,33 @@ func run(ctx context.Context, role string, log *slog.Logger) error {
 	if err != nil {
 		return errors.New("cannot bind RELAY_LISTEN_ADDR; check the address and port")
 	}
+	p, err := loadProfile()
+	if err != nil {
+		listener.Close()
+		return err
+	}
+	meters, stop, err := newTelemetry(ctx, role, db)
+	if err != nil {
+		listener.Close()
+		return err
+	}
+	defer stop()
+	e := engine{db, p, log, meters}
+	mux.Handle("GET /metrics", meters.handler())
+	workCtx, stopWork := context.WithCancel(ctx)
+	finished := make(chan struct{})
+	if role == "api" {
+		mux.HandleFunc("POST /v1/recipients/{recipientID}/endpoints/{endpointID}/events", meters.acceptance(e.authorized(e.accept)))
+		mux.HandleFunc("GET /v1/events/{id}", e.authorized(e.inspect(eventView)))
+		mux.HandleFunc("GET /v1/events", e.authorized(e.exportEvents))
+		mux.HandleFunc("GET /v1/deliveries/{id}", e.authorized(e.inspect(deliveryView)))
+		close(finished)
+	} else {
+		go func() { defer close(finished); e.work(workCtx) }()
+	}
+	defer func() { stopWork(); <-finished }()
 	done := make(chan error, 1)
-	go func() { done <- server.Serve(listener) }()
+	go func() { done <- server.Serve(netutil.LimitListener(listener, 64)) }()
 	log.Info("listening", "address", listener.Addr().String())
 	select {
 	case <-ctx.Done():
@@ -94,7 +125,7 @@ func run(ctx context.Context, role string, log *slog.Logger) error {
 }
 
 func ready(ctx context.Context, db *sql.DB) bool {
-	const query = `SELECT version_id = 1 AND is_applied AND to_regclass('public.projects') IS NOT NULL
+	const query = `SELECT version_id = 2 AND is_applied AND to_regclass('public.deliveries') IS NOT NULL
 		FROM public.goose_db_version ORDER BY id DESC LIMIT 1`
 	var compatible bool
 	return db.QueryRowContext(ctx, query).Scan(&compatible) == nil && compatible
