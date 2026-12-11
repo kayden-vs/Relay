@@ -32,3 +32,15 @@ Use the repository's Go 1.27.4, pgx v5.13.0 through database/sql and Goose v3.30
 Use PostgreSQL 18.7 on Bookworm, pinned by multi-platform digest in compose.yaml. The versioned image has a persistent parent mount at /var/lib/postgresql. Each process has a four-connection ceiling. govulncheck v1.10.0 is a build-time tool. Review patches and vulnerability data when updating pins and rerun smoke checks. CI action revisions are pinned in the workflow.
 
 Upstream references: https://go.dev/dl/[Go releases], https://pkg.go.dev/github.com/jackc/pgx/v5[pgx], https://pressly.github.io/goose/documentation/provider/[Goose provider], https://www.postgresql.org/support/versioning/[PostgreSQL support], https://hub.docker.com/_/postgres[image layout], https://go.dev/doc/security/vuln/[Go vulnerability checks].
+
+== 008. One admission lock and authoritative usage in V1
+
+All API processes acquire the same transaction-scoped PostgreSQL advisory lock before checking a project/key and the project and instance ceilings. At READ COMMITTED the usage query sees earlier admissions after waiting. The event carries the unique (project,key), fingerprint and payload. Its single delivery references the event. Following this foreign key derives project, merchant and immutable target without duplicating an ownership field on the delivery. A deferred composite foreign key permits initial endpoint and version creation in one transaction. Retained bytes count the encoded envelope, once per event. Scanning retained rows limits throughput but avoids recovery and drift in maintained counters.
+
+== 009. Connection-time pins and scoped files
+
+The operator approves an HTTPS authority and one public IP. At each new connection Relay resolves the original name, selects only that configured address and dials its numeric IP. TLS continues to verify the URL hostname. This deliberately requires a configuration update if the service changes addresses. Fresh transports and disabled keep-alive bound the reservation to one POST on a fresh connection. Only the explicitly listed numeric loopback fixture host and port can use plaintext. Key lookup uses directory-relative opens with no-follow flags for both project and key. Keep the mounted root under operator control. These Unix primitives make Linux the supported worker platform.
+
+== 010. Independent V2 evidence
+
+Producer and merchant commands use Python and PostgreSQL with separate database owners. A component exports pages using stable UUID cursors. Reconciliation reads a quiescent cohort, producer and merchant exports and the project-scoped HTTP API. Counters and spans can disappear across restart and cannot resolve commit ambiguity. A fixed-size OpenTelemetry batch queue drops telemetry under pressure. Each dispatch starts a new trace linked to the internally generated acceptance span. No incoming trace metadata or baggage crosses the receiver boundary.

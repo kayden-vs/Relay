@@ -1,0 +1,16 @@
+{
+  "date": "2026-12-11",
+  "platform": "WSL Linux/amd64, PostgreSQL 18.7, producer, Relay and merchants on one machine",
+  "workload": "tests/scenarios/lab.py",
+  "durability": {"fsync": "on", "synchronous_commit": "on"},
+  "healthy_http_batch": {"submissions": 24, "input_bytes": 241, "slots": 2, "outstanding_after_drain": 0},
+  "initial_run_ms": {"acceptance_batch": 86, "start_to_drained": 501},
+  "connected_tracing_repeat_ms": {"acceptance_batch": 61, "start_to_drained": 236},
+  "v2_final_native_run": {
+    "producer_intents": 41, "acknowledged": 36, "exhausted": 5,
+    "receipts": 51, "duplicate_receipts": 10, "effects": 37, "discrepancies": 0,
+    "claim_crash_to_drained_ms": 971, "relay_db_outage_to_detection_ms": 924,
+    "disconnected_collector_24_payment_publish_ms": 411,
+    "disconnected_collector_24_payment_start_to_drained_ms": 419
+  }
+}

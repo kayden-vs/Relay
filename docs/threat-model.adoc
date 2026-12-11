@@ -2,7 +2,7 @@
 
 V0 trusts the local operator, OS account and Docker daemon. The assets are the database password, schema and persistent development volume. Both probe listeners and the published database port bind to loopback. The probes return status only. Restrict host access, keep the generated password file private, and use synthetic data. The local database user can run DDL. A shared host, remote database or internet-facing service requires a new privilege and transport review.
 
-== Controls at the V1 boundary
+== V1 and V2 controls
 
 * A malicious or confused publisher could name another merchant's endpoint or guess an event ID. Authenticate a project-scoped high-entropy API token, store its verifier, and enforce ownership in queries and composite database constraints. Return the same missing-resource response for inaccessible records.
 * Approved hostnames can resolve to prohibited addresses later. Validate DNS results at dial time for IPv4 and IPv6, pin the vetted address for that connection, verify TLS against the original hostname, disable redirects and environment proxy routing, and restrict deployment egress. Deny loopback, private, link-local, reserved and metadata destinations. Limit fixture exceptions to explicitly configured local peers.
@@ -11,3 +11,7 @@ V0 trusts the local operator, OS account and Docker daemon. The assets are the d
 * Slow peers and floods can consume sockets, pending work and storage. Enforce the contract's admission ceilings, HTTP limits, timeouts and bounded pools. Keep payloads, tokens and secret material out of logs. A signature proves integrity and origin to a verifier with the shared secret. Replays still need timestamp checks and event deduplication.
 
 Before V6 exposure, verify least-privilege credentials, administrative access, egress policy and a backup restore. Restoring an old snapshot can replay sends or lose newer acceptance records. Establish recovery objectives and reconcile with producers and receivers before re-enabling dispatch.
+
+The local demo trusts the OS account running the processes. Each child uses credentials for its own database. Metrics and failure-lab traffic use loopback. The production Relay build omits process-stop checkpoints. Fault selection uses process startup configuration. Configure the worker deployment firewall to allow the database, DNS resolver, telemetry collector and approved peer IP/ports only. Linux systemd service deployments can additionally set IPAddressDeny=any and IPAddressAllow entries for those addresses. Protect loopback from untrusted local users if using this on a shared host.
+
+Publisher bearer tokens are generated once on the operator command's stdout. Redirect to an owner-only file. Diagnostic body capture is opt-in, limited to 1024 printable ASCII bytes and exposed through authenticated history. It can contain receiver data. Keep it disabled for sensitive integrations.

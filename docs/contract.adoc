@@ -2,13 +2,13 @@
 
 == Scope and glossary
 
-V0 exposes only the probes. The following contract governs future implementation. One authenticated *project* owns its publisher keys and idempotency namespace. Its *recipients* group independently managed customers, such as merchants. A recipient owns logical *endpoints*. An immutable *endpoint version* describes where a particular accepted delivery will go. Database ownership constraints must tie every related object to its project and recipient.
+V1 and V2 expose loopback probes, private metrics and authenticated project-scoped event APIs. One authenticated *project* owns its publisher keys and idempotency namespace. Its *recipients* group independently managed customers, such as merchants. A recipient owns logical *endpoints*. An immutable *endpoint version* describes where a particular accepted delivery will go. Database ownership constraints must tie every related object to its project and recipient.
 
 An *event* is an immutable occurrence. A *delivery* is one run targeting an endpoint version. An *attempt* reserves one application-level send and has its own ID and lease generation. A later redrive creates a new delivery for the same event.
 
 == Acceptance and failure model
 
-V1 will return 202 after a single synchronous PostgreSQL commit records the project-scoped key and fingerprint, immutable event and exact envelope bytes, one delivery pinned to the selected endpoint version, and required admission accounting. Keep fsync and synchronous_commit on. Committed storage can survive a process crash with the volume intact. Disk loss and regional availability require separate recovery work.
+V1 returns 202 after a single synchronous PostgreSQL commit records the project-scoped key and fingerprint, immutable event and exact envelope bytes, one delivery pinned to the selected endpoint version, and required admission accounting. Keep fsync and synchronous_commit on. Committed storage can survive a process crash with the volume intact. Disk loss and regional availability require separate recovery work.
 
 Authenticate the project and verify ownership before returning any result. For a fingerprint, hash (SHA-256) four fields in order, each prefixed with its unsigned 64-bit big-endian byte length. They are the API version string (v1), canonical recipient ID, canonical logical endpoint ID (lowercase UUID text), and exact submitted JSON body bytes. Changes in whitespace can conflict. Exclude credentials, tracing, receive time and resolved configuration. A project/key unique constraint arbitrates concurrent requests. A matching replay returns the original IDs, even after a URL edit or full quota. A different fingerprint returns 409. After a lost commit response the producer retries the original key and bytes.
 
@@ -20,9 +20,9 @@ A short claim transaction allocates an attempt and lease. After commit the worke
 
 Pending work becomes leased when due. Retry returns it to pending with a persisted due time. Disabled endpoints, missing keys and denied destinations block work. Authorized correction or bounded re-evaluation can release it, with operator review for egress denials. Blocked work still ages. Acknowledged, exhausted and cancelled are terminal. An observed final 2xx acknowledges HTTP receipt. Bound any diagnostic body read independently. Redirects and most 4xx end the run. Retry 408, 429, 5xx, network errors and TLS verification failures within budget. Honor a valid Retry-After as a minimum or expire the delivery. Never relax TLS to recover.
 
-== Frozen development profile for later stages
+== Development profile
 
-These are implementation inputs for their named stages. V0 has no submission, dispatch, cleanup or retention timer.
+API and worker read matching RELAY_PROFILE JSON objects at startup. Fields with an MS suffix are integer milliseconds. See the stage journals for reproducible settings.
 
 [cols="1,2"]
 |===
@@ -35,8 +35,13 @@ These are implementation inputs for their named stages. V0 has no submission, di
 |V4 retention |Payload expires 7 days from original acceptance. Attempt details persist 14 days after terminal state. Identity tombstones and idempotency last at least 30 days from acceptance and longer while referenced. Redrive stays within original payload lifetime.
 |===
 
-V1 must validate configured sizes, finite positive budgets, sub-timeouts within the attempt deadline, lease margin, claim capacity and quota relationships when introducing these controls. Persist deadlines from V1. Automatic deletion begins in V4. Changes to a retry or retention window require checking the other windows together.
+V1 validates configured sizes, finite positive budgets, sub-timeouts within the attempt deadline, lease margin, claim capacity and quota relationships when introducing these controls. Deadlines are persisted from V1. Automatic deletion begins in V4. Changes to a retry or retention window require checking the other windows together.
 
 == Non-goals
 
 Strict ordering, exactly-once receiver effects, unlimited retries or replay, public destination registration, payment processing and regional failover are outside the core contract. Capacity and fairness need measured evidence in later stages.
+
+
+The scoped event export returns at most 100 (event_id,delivery_id) pairs in ascending event UUID order. Supply the last event UUID as after on the next request. Run accounting exports after the cohort has drained. Read one delivery for its deadline, next eligibility, reason and ordered attempts. Each allocated attempt has zero or more result/expiry observations. A late result describes that attempt and leaves the authoritative generation intact.
+
+Use the operator enable/disable commands for the current endpoint. Key availability and endpoint enablement are checked again on bounded polls. For an egress denial, correct the peer mapping or policy and run operator review on the affected endpoint. Dispatch still validates the pinned destination. Payload expiry limits new attempts. Deletion remains scheduled for V4. Demo producer and merchant tables retain their synthetic records until the disposable lab is removed.

@@ -3,3 +3,6 @@
 .agents/
 .dev/
 /bin/
+__pycache__/
+!docs/stages/V1.md
+!docs/stages/V2.md
