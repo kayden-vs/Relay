@@ -117,4 +117,20 @@ func TestPostgresFencing(t *testing.T) {
 	if err := db.QueryRow("SELECT count(*) FROM observations WHERE attempt=$1 AND kind='result' AND NOT late", next.attempt).Scan(&n); err != nil || n != 1 {
 		t.Fatal(n, err)
 	}
+
+	stalled, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stalled.Rollback()
+	if _, err = stalled.Exec("SELECT singleton FROM scheduler FOR UPDATE"); err != nil {
+		t.Fatal(err)
+	}
+	// The database must release the lock even if the client never resumes.
+	if _, err = db.ExecContext(ctx, "SELECT singleton FROM scheduler FOR UPDATE"); err != nil {
+		t.Fatal(err)
+	}
+	if err = stalled.Commit(); err == nil {
+		t.Fatal("idle grant transaction survived")
+	}
 }

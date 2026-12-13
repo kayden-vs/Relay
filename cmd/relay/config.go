@@ -60,5 +60,10 @@ func loadConfig(role string) (config, error) {
 	}
 	cfg.db.RuntimeParams["synchronous_commit"] = "on"
 	cfg.db.RuntimeParams["statement_timeout"] = "5000"
+	if role != "migrate" {
+		// A stopped process cannot cancel its transaction or release fleet locks.
+		cfg.db.RuntimeParams["transaction_timeout"] = "5000"
+		cfg.db.RuntimeParams["idle_in_transaction_session_timeout"] = "2000"
+	}
 	return cfg, nil
 }
