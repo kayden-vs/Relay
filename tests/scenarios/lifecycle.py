@@ -102,6 +102,16 @@ def v4(l):
         race = list(pool.map(compete, map(str, range(6))))
     assert sum(bool(d) for d in race) == 1
     rebuilt = next(filter(bool, race))
+    # A disable committed after claim must prevent the next authorization.
+    worker, _ = replica(l, "worker", RELAY_CHECKPOINT="claimed", RELAY_PROFILE=only)
+    stopped(worker)
+    l.op("disable", *scope)
+    worker.send_signal(signal.SIGCONT)
+    wait(lambda: inspect(rebuilt)["state"] == "blocked")
+    l.stop(worker)
+    assert not l.export("merchant", clean, "receipts")
+    l.op("enable", *scope)
+    l.db("UPDATE deliveries SET due=now() WHERE id=%s", (rebuilt,))
     for i in range(4):
         assert l.submit("new"+str(i), payload(m))[0] == 202
     l.role("worker", RELAY_PROFILE=only)
@@ -110,7 +120,7 @@ def v4(l):
     assert inspect(rebuilt)["attempts"][0]["key_id"] == fresh.name
     assert inspect(rebuilt)["state"] == "acknowledged"
     assert l.db("""SELECT count(*) FROM attempts WHERE allocated_at <
-                  (SELECT allocated_at FROM attempts WHERE delivery=%s) AND delivery<>%s""", (rebuilt, run))[0][0] in (1, 2)
+                  (SELECT max(allocated_at) FROM attempts WHERE delivery=%s) AND delivery NOT IN (%s,%s)""", (rebuilt, run, rebuilt))[0][0] in (1, 2)
     assert len(l.export("merchant", m["env"], "effects")) == 1
     assert ids["event_id"] in {row["event"] for row in l.export("merchant", clean, "effects")}
     assert l.http("/v1/deliveries", token=token)[1] == []
@@ -165,3 +175,19 @@ def retention(l, ids, body):
     assert not l.http("/v1/deliveries/"+gone["delivery_id"])[1]["attempts"]
     assert l.http("/v1/events/"+old["event_id"])[0]==404
     assert l.submit("old",body)[1]!=old
+
+    # Even after 30 days, preserve an entire family while linked audit is young.
+    family = seed("family","31 days","30 days")
+    recovery = str(uuid4())
+    l.db("""INSERT INTO deliveries(id,event,project,recipient,endpoint,version,state,terminal_at,deadline,budget,
+            base_ms,cap_ms,origin,source,recovery_key,recovery_fingerprint)
+            SELECT %s,event,project,recipient,endpoint,version,'cancelled',now()-interval '26 days',deadline,budget,
+            base_ms,cap_ms,'recovery',id,'historical','test' FROM deliveries WHERE id=%s""",
+         (recovery,family["delivery_id"]))
+    l.db("""INSERT INTO operator_audit(project,actor,action,target,event,reason,at)
+            VALUES (%s,'fixture','redrive',%s,%s,'historical',now()-interval '26 days')""",
+         (l.project,recovery,family["event_id"]))
+    assert clean("apply")["payloads"] == 1
+    assert clean("apply")["tombstones"] == 0
+    assert l.submit("family",body)[1] == family
+    assert l.http("/v1/deliveries/"+recovery)[1]["source"] == family["delivery_id"]
