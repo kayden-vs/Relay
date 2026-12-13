@@ -124,6 +124,26 @@ func (e *engine) claim(ctx context.Context) (j job, err error) {
 	if err != nil {
 		return j, err
 	}
+	// Even a failed file recheck takes a turn. Otherwise a backlog of missing
+	// keys can keep a group first indefinitely without allocating an attempt.
+	if schedulerMode == "fair" {
+		switch {
+		case origin == "recovery":
+			turn = 0
+		case j.generation > 0:
+			turn = 3
+		case turn == 1:
+			turn = 2
+		default:
+			turn = 1
+		}
+		_, err = tx.ExecContext(ctx, `WITH grant_seq AS (UPDATE scheduler SET grant_number=grant_number+1 RETURNING grant_number),
+ granted AS (UPDATE projects SET last_grant=grant_number FROM grant_seq WHERE id=$1 RETURNING last_grant)
+ UPDATE recipients r SET last_grant=granted.last_grant,next_class=$3 FROM granted WHERE r.project=$1 AND r.id=$2`, j.project, recipient, turn)
+		if err != nil {
+			return j, err
+		}
+	}
 	if state == "blocked" {
 		if _, err = loadSigner(j.project, j.key); err != nil {
 			_, err = tx.ExecContext(ctx, "UPDATE deliveries SET reason='key_unavailable',due=clock_timestamp()+interval '1 second' WHERE id=$1", j.id)
@@ -144,24 +164,6 @@ func (e *engine) claim(ctx context.Context) (j job, err error) {
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return job{}, sql.ErrNoRows
-	}
-	if schedulerMode == "fair" {
-		switch {
-		case origin == "recovery":
-			turn = 0
-		case j.generation > 1:
-			turn = 3
-		case turn == 1:
-			turn = 2
-		default:
-			turn = 1
-		}
-		_, err = tx.ExecContext(ctx, `WITH grant_seq AS (UPDATE scheduler SET grant_number=grant_number+1 RETURNING grant_number),
- granted AS (UPDATE projects SET last_grant=grant_number FROM grant_seq WHERE id=$1 RETURNING last_grant)
- UPDATE recipients r SET last_grant=granted.last_grant,next_class=$3 FROM granted WHERE r.project=$1 AND r.id=$2`, j.project, recipient, turn)
-		if err != nil {
-			return j, err
-		}
 	}
 	return j, tx.Commit()
 }

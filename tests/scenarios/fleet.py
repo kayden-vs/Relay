@@ -82,7 +82,65 @@ def v3(l):
         db.commit()
         assert all(f.result()[0] == 202 for f in waiting + [modest])
     l.drain()
+    l.stop(l.worker)
+    missing_signer(l)
+    group_caps(l)
     print(json.dumps(dict(stage="V3", accepted=4, rejected=12, recovered=2)), flush=True)
+
+
+def missing_signer(l):
+    broken, healthy = l.merchants
+    signer = next(p for p in (l.tmp / "keys" / l.project).iterdir()
+                  if p.read_bytes() == Path(broken["env"]["DEMO_SIGNING_FILE"]).read_bytes())
+    signer.rename(signer.with_suffix(".saved"))
+    for i in range(4):
+        assert l.submit("broken-"+str(i), payload(broken))[0] == 202
+    l.db("UPDATE deliveries SET state='blocked',reason='authority_changed' WHERE state='pending'")
+    l.db("UPDATE recipients SET last_grant=0 WHERE id=%s", (broken["recipient"],))
+    assert l.submit("healthy",payload(healthy),1)[0] == 202
+    single = json.dumps(json.loads(l.env["RELAY_PROFILE"]) | {"Slots": 1})
+    worker, _ = replica(l,"worker",RELAY_CHECKPOINT="claimed",RELAY_PROFILE=single)
+    stopped(worker)
+    # One unsuccessful signer check must yield the next opportunity.
+    assert l.db("SELECT count(*) FROM deliveries WHERE reason='key_unavailable'") == [(1,)]
+    assert l.db("SELECT recipient::text FROM reservations") == [(healthy["recipient"],)]
+    l.stop(worker)
+    signer.with_suffix(".saved").rename(signer)
+    l.db("UPDATE deliveries SET lease_until=now() WHERE state='leased'")
+    l.role("worker")
+    l.drain()
+
+
+def group_caps(l):
+    m = l.merchants[0]
+    key = next(p.name for p in (l.tmp / "keys" / l.project).iterdir()
+               if p.read_bytes() == Path(m["env"]["DEMO_SIGNING_FILE"]).read_bytes())
+    sibling = l.op("endpoint", l.project, m["recipient"], key, f"http://127.0.0.1:{l.ports[0]}/hook")
+    for limit in ("ProjectLeases", "RecipientLeases"):
+        l.stop(l.worker)
+        profile = json.dumps(json.loads(l.env["RELAY_PROFILE"]) | {"Slots": 1, limit: 1})
+        assert l.submit(limit, payload(m))[0] == 202
+        if limit == "ProjectLeases":
+            assert l.submit(limit+"-second", payload(l.merchants[1]), 1)[0] == 202
+        else:
+            path = f"/v1/recipients/{m['recipient']}/endpoints/{sibling}/events"
+            assert l.http(path, payload(m), limit+"-second")[0] == 202
+        holder, _ = replica(l, "worker", RELAY_CHECKPOINT="claimed", RELAY_PROFILE=profile)
+        stopped(holder)
+        contender, url = replica(l, "worker", RELAY_PROFILE=profile)
+
+        def polled():
+            with urlopen(url+"/metrics", timeout=3) as response:
+                return b'relay_delivery_seconds_count{measurement="claim"}' in response.read()
+
+        wait(polled)
+        assert l.db("SELECT count(*) FROM deliveries WHERE state='pending' AND generation=0") == [(1,)]
+        assert l.db("SELECT count(*) FROM reservations") == [(1,)]
+        l.stop(contender)
+        l.stop(holder)
+        l.db("UPDATE deliveries SET lease_until=now() WHERE state='leased'")
+        l.role("worker", RELAY_PROFILE=profile)
+        l.drain()
 
 
 class Peer(BaseHTTPRequestHandler):
