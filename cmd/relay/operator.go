@@ -30,6 +30,20 @@ func operator(ctx context.Context, db *sql.DB, args []string) error {
 	output := id
 	var res sql.Result
 	switch args[0] {
+	case "reconcile":
+		if len(args) != 1 {
+			return usage
+		}
+		p, err := loadProfile()
+		if err != nil {
+			return err
+		}
+		report, err := p.reconcile(ctx, tx)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Println(report)
+		return err
 	case "project":
 		if len(args) != 1 {
 			return usage
@@ -39,7 +53,7 @@ func operator(ctx context.Context, db *sql.DB, args []string) error {
 		if len(args) != 2 {
 			return usage
 		}
-		res, err = tx.ExecContext(ctx, "INSERT INTO recipients SELECT $1,$2 WHERE (SELECT count(*) FROM recipients WHERE project=$1)<100", args[1], id)
+		res, err = tx.ExecContext(ctx, "INSERT INTO recipients(project,id) SELECT $1,$2 WHERE (SELECT count(*) FROM recipients WHERE project=$1)<100", args[1], id)
 	case "issue":
 		if len(args) != 2 {
 			return usage

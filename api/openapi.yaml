@@ -59,7 +59,10 @@ paths:
         '404': {$ref: '#/components/responses/Error'}
         '409': {$ref: '#/components/responses/Error'}
         '413': {$ref: '#/components/responses/Error'}
-        '429': {$ref: '#/components/responses/Error'}
+        '429':
+          description: quota_exceeded. Retry the same key and bytes after the indicated delay.
+          headers:
+            Retry-After: {schema: {type: integer, minimum: 1}}
         '503': {$ref: '#/components/responses/Error'}
   /metrics:
     get:

@@ -3,3 +3,5 @@
 package main
 
 func checkpoint(string) {}
+
+const schedulerMode = "fair"

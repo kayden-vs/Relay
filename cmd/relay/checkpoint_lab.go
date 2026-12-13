@@ -19,3 +19,5 @@ func checkpoint(name string) {
 		<-resumed
 	}
 }
+
+var schedulerMode = setting("RELAY_LAB_SCHEDULER", "fair")

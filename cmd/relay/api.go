@@ -171,16 +171,13 @@ func (e *engine) accept(w http.ResponseWriter, r *http.Request, project string) 
 		reject(w, 413, "payload_too_large")
 		return
 	}
-	var fits bool
-	err = tx.QueryRowContext(ctx, `SELECT count(*) < $2 AND count(*) FILTER(WHERE project=$1)<$3
- AND coalesce(sum(octet_length(body)),0)+$4 <= $5 AND coalesce(sum(octet_length(body)) FILTER(WHERE project=$1),0)+$4 <= $6
- AND count(*) FILTER(WHERE state IN ('pending','leased','blocked'))<$7 AND count(*) FILTER(WHERE project=$1 AND state IN ('pending','leased','blocked'))<$8
- FROM events JOIN deliveries ON event=events.id`, project, e.p.InstanceEvents, e.p.ProjectEvents, len(encoded), e.p.InstanceBytes, e.p.ProjectBytes, e.p.InstanceOutstanding, e.p.ProjectOutstanding).Scan(&fits)
+	fits, err := e.p.admit(ctx, tx, project, recipient, 1, len(encoded), 1)
 	if err != nil {
 		reject(w, 503, "unavailable")
 		return
 	}
 	if !fits {
+		w.Header().Set("Retry-After", "5")
 		reject(w, 429, "quota_exceeded")
 		return
 	}
