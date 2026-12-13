@@ -1,0 +1,8 @@
+{"stage": "V5", "projections": 2, "effects": 2, "race_orders": 2}
+{"stage": "fanout", "per_count": 16, "transactions": {"0": {"median_us": 1824.5, "max_us": 6872}, "1": {"median_us": 1872.0, "max_us": 2376}, "5": {"median_us": 1919.0, "max_us": 2410}, "20": {"median_us": 2433.5, "max_us": 2882}}, "durability": [["on", "on"]]}
+{"stage": "comparison", "mode": "pool", "replicas": 1, "events": 52, "healthy_p95_ms": 799, "oldest_wait_ms": 810, "modest_position": 45, "events_s": 73.4, "peak_allocated": 4, "mean_claim_ms": 16.7, "durability": [["on", "on"]]}
+{"stage": "comparison", "mode": "pool", "replicas": 2, "events": 52, "healthy_p95_ms": 736, "oldest_wait_ms": 737, "modest_position": 45, "events_s": 81.6, "peak_allocated": 4, "mean_claim_ms": 11.01, "durability": [["on", "on"]]}
+{"stage": "comparison", "mode": "capped", "replicas": 1, "events": 52, "healthy_p95_ms": 621, "oldest_wait_ms": 1118, "modest_position": 21, "events_s": 53.6, "peak_allocated": 4, "mean_claim_ms": 31.05, "durability": [["on", "on"]]}
+{"stage": "comparison", "mode": "capped", "replicas": 2, "events": 52, "healthy_p95_ms": 716, "oldest_wait_ms": 1120, "modest_position": 28, "events_s": 57.5, "peak_allocated": 4, "mean_claim_ms": 13.49, "durability": [["on", "on"]]}
+{"stage": "comparison", "mode": "fair", "replicas": 1, "events": 52, "healthy_p95_ms": 715, "oldest_wait_ms": 1476, "modest_position": 2, "events_s": 38.3, "peak_allocated": 3, "mean_claim_ms": 36.4, "durability": [["on", "on"]]}
+{"stage": "comparison", "mode": "fair", "replicas": 2, "events": 52, "healthy_p95_ms": 719, "oldest_wait_ms": 1385, "modest_position": 2, "events_s": 41.3, "peak_allocated": 3, "mean_claim_ms": 9.81, "durability": [["on", "on"]]}

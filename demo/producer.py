@@ -10,7 +10,7 @@ from common import checkpoint, cursor_id, database, emit, relay
 
 
 def capture(merchant, endpoint, amount, currency):
-    merchant, endpoint = UUID(merchant), UUID(endpoint)
+    merchant, endpoint = UUID(merchant), None if endpoint == "subscriptions" else UUID(endpoint)
     amount = int(amount)
     if not 0 < amount < 2**63 or len(currency) != 3 or not currency.isascii() or not currency.isalpha():
         raise ValueError("expected positive minor units and a three-letter currency")
@@ -41,12 +41,15 @@ def publish():
                              AND created_at>now()-interval '7 days' ORDER BY due,id LIMIT 32""").fetchall()
         for row in rows:
             db.execute("UPDATE outbox SET state='ambiguous',due=now()+interval '1 second' WHERE id=%s", (row["id"],))
-            path = f"/v1/recipients/{row['merchant']}/endpoints/{row['endpoint']}/events"
+            selector = f"/endpoints/{row['endpoint']}" if row["endpoint"] else ""
+            path = f"/v1/recipients/{row['merchant']}{selector}/events"
             try:
                 status, result = relay(path, bytes(row["body"]), row["id"])
                 if status != 202:
                     continue
-                event, delivery = UUID(result["event_id"]), UUID(result["delivery_id"])
+                event = UUID(result["event_id"])
+                delivery = UUID(result["delivery_id"]) if row["endpoint"] else None
+                routing = None if delivery else json.dumps(result)
             except HTTPError as err:
                 if err.code in (400, 404, 409, 413):
                     db.execute("UPDATE outbox SET state='invalid' WHERE id=%s", (row["id"],))
@@ -54,8 +57,8 @@ def publish():
             except (OSError, URLError, ValueError, KeyError):
                 continue
             checkpoint("publisher_accepted")
-            db.execute("UPDATE outbox SET state='accepted',event=%s,delivery=%s WHERE id=%s",
-                       (event, delivery, row["id"]))
+            db.execute("UPDATE outbox SET state='accepted',event=%s,delivery=%s,routing=%s WHERE id=%s",
+                       (event, delivery, routing, row["id"]))
 
 
 def main(cmd, *args):
@@ -68,10 +71,12 @@ def main(cmd, *args):
             db.execute("""CREATE TABLE IF NOT EXISTS payments(id uuid PRIMARY KEY, merchant uuid NOT NULL,
                        amount bigint NOT NULL, currency text NOT NULL, payment_state text NOT NULL);
                        CREATE TABLE IF NOT EXISTS outbox(id uuid PRIMARY KEY,payment uuid UNIQUE NOT NULL REFERENCES payments,
-                       endpoint uuid NOT NULL,body bytea NOT NULL,state text DEFAULT 'unpublished',event uuid,delivery uuid,
-                       due timestamptz DEFAULT now(),created_at timestamptz DEFAULT now())""")
+                       endpoint uuid,body bytea NOT NULL,state text DEFAULT 'unpublished',event uuid,delivery uuid,
+                       due timestamptz DEFAULT now(),created_at timestamptz DEFAULT now());
+                       ALTER TABLE outbox ALTER COLUMN endpoint DROP NOT NULL;
+                       ALTER TABLE outbox ADD COLUMN IF NOT EXISTS routing jsonb""")
         elif cmd == "export":
-            emit(db.execute("""SELECT o.id,payment,merchant,amount,currency,endpoint,state,event,delivery FROM outbox o
+            emit(db.execute("""SELECT o.id,payment,merchant,amount,currency,endpoint,state,event,delivery,routing FROM outbox o
                             JOIN payments p ON p.id=o.payment WHERE o.id>%s ORDER BY o.id LIMIT 100""",
                             (cursor_id(args),)).fetchall())
         else:

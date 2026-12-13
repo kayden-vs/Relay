@@ -196,11 +196,12 @@ class Lab:
                 return result
             cursor = [page[-1]["id"]]
 
-    def reconcile(self, corrupt=False):
-        intent = self.export("producer", self.publisher)
+    def reconcile(self, corrupt=False, projections=None, extra=()):
+        intent = self.export("producer", self.publisher) + list(extra)
         exports = {"intent": intent}
         for kind in ("receipts", "effects"):
-            exports[kind] = [r for m in self.merchants for r in self.export("merchant", m["env"], kind)]
+            exports[kind] = [dict(r, endpoint=m["endpoint"]) for m in (projections or self.merchants)
+                             for r in self.export("merchant", m["env"], kind)]
         if corrupt:
             exports["effects"].pop()
         for name, rows in exports.items():
@@ -452,7 +453,8 @@ def v2(l):
 if __name__ == "__main__":
     from fleet import compare, v3
     from lifecycle import v4
-    for stage in (sys.argv[1:] or ["v1", "v2", "v3", "v4"]):
+    from subscriptions import v5
+    for stage in (sys.argv[1:] or ["v1", "v2", "v3", "v4", "v5"]):
         if stage == "compare":
             for mode in ("pool", "capped", "fair"):
                 for replicas in (1, 2):
@@ -460,4 +462,4 @@ if __name__ == "__main__":
                         compare(Lab(tmp, cleanup), mode, replicas)
             continue
         with tempfile.TemporaryDirectory(prefix="relay-lab-") as tmp, contextlib.ExitStack() as cleanup:
-            {"v1": v1, "v2": v2, "v3": v3, "v4": v4}[stage](Lab(tmp, cleanup))
+            {"v1": v1, "v2": v2, "v3": v3, "v4": v4, "v5": v5}[stage](Lab(tmp, cleanup))
