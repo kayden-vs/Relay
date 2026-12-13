@@ -2,9 +2,9 @@
 
 == Scope and glossary
 
-V1 and V2 expose loopback probes, private metrics and authenticated project-scoped event APIs. One authenticated *project* owns its publisher keys and idempotency namespace. Its *recipients* group independently managed customers, such as merchants. A recipient owns logical *endpoints*. An immutable *endpoint version* describes where a particular accepted delivery will go. Database ownership constraints must tie every related object to its project and recipient.
+Relay exposes loopback probes, private metrics and authenticated project-scoped event APIs. One authenticated *project* owns its publisher keys and idempotency namespace. Its *recipients* group independently managed customers, such as merchants. A recipient owns logical *endpoints*. An immutable *endpoint version* describes where a particular accepted delivery will go. Database ownership constraints must tie every related object to its project and recipient.
 
-An *event* is an immutable occurrence. A *delivery* is one run targeting an endpoint version. An *attempt* reserves one application-level send and has its own ID and lease generation. A later redrive creates a new delivery for the same event.
+An *event* is an immutable occurrence. A *delivery* is one run targeting an endpoint version. An *attempt* reserves one application-level send and has its own ID and lease generation. A redrive creates a new delivery for the same event.
 
 == Acceptance and failure model
 
@@ -35,7 +35,7 @@ API and worker read matching RELAY_PROFILE JSON objects at startup. Fields with 
 |V4 retention |Payload expires 7 days from original acceptance. Attempt details persist 14 days after terminal state. Identity tombstones and idempotency last at least 30 days from acceptance and longer while referenced. Redrive stays within original payload lifetime.
 |===
 
-V1 validates configured sizes, finite positive budgets, sub-timeouts within the attempt deadline, lease margin, claim capacity and quota relationships when introducing these controls. Deadlines are persisted from V1. Automatic deletion begins in V4. Changes to a retry or retention window require checking the other windows together.
+V1 validates configured sizes, finite positive budgets, sub-timeouts within the attempt deadline, lease margin, claim capacity and quota relationships when introducing these controls. Deadlines are persisted from V1. The operator schedules cleanup passes. Changes to a retry or retention window require checking the other windows together.
 
 == Non-goals
 
@@ -44,8 +44,14 @@ Strict ordering, exactly-once receiver effects, unlimited retries or replay, pub
 
 The scoped event export returns at most 100 (event_id,delivery_id) pairs in ascending event UUID order. Supply the last event UUID as after on the next request. Run accounting exports after the cohort has drained. Read one delivery for its deadline, next eligibility, reason and ordered attempts. Each allocated attempt has zero or more result/expiry observations. A late result describes that attempt and leaves the authoritative generation intact.
 
-Use the operator enable/disable commands for the current endpoint. Key availability and endpoint enablement are checked again on bounded polls. For an egress denial, correct the peer mapping or policy and run operator review on the affected endpoint. Dispatch still validates the pinned destination. Payload expiry limits new attempts. Deletion remains scheduled for V4. Demo producer and merchant tables retain their synthetic records until the disposable lab is removed.
+Use the operator enable/disable commands for the current endpoint. Key availability and endpoint enablement are checked again on bounded polls. For an egress denial, correct the peer mapping or policy and run operator review on the affected endpoint. Dispatch still validates the pinned destination. Payload expiry limits new attempts. Use the cleanup command for deletion. Demo producer and merchant tables retain their synthetic records until the disposable lab is removed.
 
 == Fleet (V3)
 
 Use identical RELAY_PROFILE limits across processes. RecipientOutstanding, RecipientEvents and RecipientBytes default to 500, 5000 and 33554432. Each applicable limit must pass. ProjectLeases, RecipientLeases and EndpointLeases default to 8, 3 and 2. A local Slots setting is an additional bound. See adr/fleet.adoc for the connection budget and scheduler protocol. Operators can run relay operator reconcile to reconstruct instance usage. HTTP 429 includes Retry-After in seconds. Retry with the same submission identity. Persistent storage pressure requires cleanup or capacity review.
+
+== Operator lifecycle (V4)
+
+Publisher credentials cannot change policy. Use the private CLI with an explicit project. Disable blocks new dispatch authorization. Cancel only pending or blocked work. A terminal run can be redriven to a version of the same endpoint, subject to available payload, enabled endpoint, no active sibling, quota and eight recovery runs per target. Keep the original event and bytes. The recipient rotation now includes a recovery turn after two new and one retry. RecoveryLeases defaults to one across the fleet.
+
+Cleanup preserves event keys and original response identities through payload removal. Keys may be used as new after tombstone deletion. Event-linked audit extends retention to at least 30 days from the action. Schedule repeated bounded passes as documented in stages/V4.md. Historical endpoints never override current disablement, key policy or egress checks.

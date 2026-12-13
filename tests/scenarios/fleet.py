@@ -71,7 +71,7 @@ def v3(l):
     assert json.loads(l.op("reconcile"))["reservations"] == 0
     assert l.db("""SELECT array_agg(attempts.generation ORDER BY allocated_at)
                  FROM attempts JOIN deliveries d ON delivery=d.id JOIN events e ON event=e.id
-                 GROUP BY recipient""") == [([1,1,1,2,1],)]*2
+                 GROUP BY d.recipient""") == [([1,1,1,2,1],)]*2
     # Saturate the API pool with four blocked admissions. Another merchant waits too.
     with ThreadPoolExecutor(5) as pool, psycopg.connect(l.dsns["relay"]) as db:
         db.execute("SELECT pg_advisory_xact_lock(731426)")

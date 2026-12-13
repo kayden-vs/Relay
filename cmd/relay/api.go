@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -146,7 +147,7 @@ func (e *engine) accept(w http.ResponseWriter, r *http.Request, project string) 
 	}
 	var result acceptance
 	var prior []byte
-	err = tx.QueryRowContext(ctx, "SELECT e.id,d.id,e.fingerprint FROM events e JOIN deliveries d ON d.event=e.id WHERE e.project=$1 AND e.idem_key=$2", project, key).Scan(&result.Event, &result.Delivery, &prior)
+	err = tx.QueryRowContext(ctx, "SELECT e.id,d.id,e.fingerprint FROM events e JOIN deliveries d ON d.event=e.id AND d.source IS NULL WHERE e.project=$1 AND e.idem_key=$2", project, key).Scan(&result.Event, &result.Delivery, &prior)
 	if err == nil {
 		if !bytes.Equal(prior, sum) {
 			reject(w, 409, "idempotency_conflict")
@@ -181,8 +182,9 @@ func (e *engine) accept(w http.ResponseWriter, r *http.Request, project string) 
 		reject(w, 429, "quota_exceeded")
 		return
 	}
-	_, err = tx.ExecContext(ctx, `WITH accepted AS (INSERT INTO events(id,project,recipient,endpoint,version,idem_key,fingerprint,body,traceparent,event_type) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$14,$15) RETURNING created_at,payload_expires)
- INSERT INTO deliveries(id,event,deadline,budget,base_ms,cap_ms) SELECT $9,$1,least(payload_expires,created_at+$10*interval '1 ms'),$11,$12,$13 FROM accepted`, result.Event, project, recipient, endpoint, version, key, sum, encoded, result.Delivery, e.p.AgeMS, e.p.Attempts, e.p.BaseMS, e.p.CapMS, traceParent(ctx), body.Type)
+	_, err = tx.ExecContext(ctx, `WITH accepted AS (INSERT INTO events(id,project,recipient,endpoint,version,idem_key,fingerprint,traceparent,event_type) VALUES($1,$2,$3,$4,$5,$6,$7,$14,$15) RETURNING created_at,payload_expires),
+ payload AS (INSERT INTO payloads VALUES($1,$8))
+ INSERT INTO deliveries(id,event,project,recipient,endpoint,version,deadline,budget,base_ms,cap_ms) SELECT $9,$1,$2,$3,$4,$5,least(payload_expires,created_at+$10*interval '1 ms'),$11,$12,$13 FROM accepted`, result.Event, project, recipient, endpoint, version, key, sum, encoded, result.Delivery, e.p.AgeMS, e.p.Attempts, e.p.BaseMS, e.p.CapMS, traceParent(ctx), body.Type)
 	if err != nil || tx.Commit() != nil {
 		reject(w, 503, "unavailable")
 		return
@@ -193,18 +195,68 @@ func (e *engine) accept(w http.ResponseWriter, r *http.Request, project string) 
 	e.log.Info("accepted", "event", result.Event, "delivery", result.Delivery, "trace_id", span.SpanContext().TraceID().String(), "elapsed", time.Since(start))
 }
 
-const eventView = `SELECT jsonb_build_object('event_id',e.id,'recipient_id',e.recipient,'endpoint_id',e.endpoint,'version_id',e.version,'created_at',e.created_at,'type',e.event_type,'deliveries',jsonb_build_array(d.id),'counts',jsonb_build_object(d.state,1)) FROM events e JOIN deliveries d ON d.event=e.id WHERE e.project=$1 AND e.id=$2`
-const deliveryView = `SELECT jsonb_build_object('delivery_id',d.id,'event_id',event,'state',state,'reason',reason,'due',due,'deadline',deadline,'attempts',coalesce((SELECT jsonb_agg(jsonb_build_object('id',a.id,'generation',a.generation,'allocated_at',allocated_at,'key_id',key_id,'observations',coalesce((SELECT jsonb_agg(to_jsonb(o)-'attempt' ORDER BY at) FROM observations o WHERE attempt=a.id),'[]')) ORDER BY generation) FROM attempts a WHERE delivery=d.id),'[]')) FROM deliveries d JOIN events e ON e.id=d.event WHERE e.project=$1 AND d.id=$2`
+const eventView = `SELECT jsonb_build_object('event_id',e.id,'recipient_id',e.recipient,'endpoint_id',e.endpoint,
+ 'version_id',e.version,'created_at',e.created_at,'type',e.event_type,'payload_expires',e.payload_expires,
+ 'payload_available',EXISTS(SELECT 1 FROM payloads WHERE event=e.id),
+ 'deliveries',coalesce((SELECT jsonb_agg(id ORDER BY source IS NOT NULL,id) FROM deliveries WHERE event=e.id),'[]'),
+ 'counts',coalesce((SELECT jsonb_object_agg(state,n) FROM
+ (SELECT state,count(*) n FROM deliveries WHERE event=e.id GROUP BY state) counts),'{}'))
+ FROM events e WHERE e.project=$1 AND e.id=$2`
+
+const deliveryView = `SELECT jsonb_build_object('delivery_id',d.id,'event_id',d.event,
+ 'recipient_id',d.recipient,'endpoint_id',d.endpoint,'version_id',d.version,'current_version',ep.current_version,
+ 'enabled',ep.enabled,'origin',d.origin,'source',d.source,'generation',d.generation,
+ 'state',state,'reason',reason,'due',due,'deadline',deadline,'lease_until',lease_until,'terminal_at',terminal_at,
+ 'payload_available',b.event IS NOT NULL,'payload_expires',e.payload_expires,
+ 'redrive_eligible',terminal_at IS NOT NULL AND ep.enabled AND b.event IS NOT NULL AND e.payload_expires>statement_timestamp()
+ AND NOT EXISTS (SELECT 1 FROM deliveries x WHERE x.event=d.event AND x.endpoint=d.endpoint AND x.terminal_at IS NULL)
+ AND (SELECT count(*) FROM deliveries x WHERE x.event=d.event AND x.endpoint=d.endpoint AND x.source IS NOT NULL)<8,
+ 'attempts',coalesce((SELECT jsonb_agg(jsonb_build_object('id',a.id,'generation',a.generation,
+ 'allocated_at',allocated_at,'key_id',key_id,'observations',coalesce((
+ SELECT jsonb_agg(to_jsonb(o)-'attempt'-'excerpt' ORDER BY at) FROM observations o WHERE attempt=a.id),'[]'))
+ ORDER BY a.generation) FROM (SELECT * FROM attempts WHERE delivery=d.id AND generation>$3
+ ORDER BY generation LIMIT 16) a),'[]'))
+ FROM deliveries d JOIN events e ON e.id=d.event LEFT JOIN payloads b ON b.event=d.event
+ JOIN endpoints ep ON (ep.project,ep.recipient,ep.id)=(d.project,d.recipient,d.endpoint)
+ WHERE d.project=$1 AND d.id=$2`
+
+const deliveryList = `SELECT coalesce(json_agg(page ORDER BY delivery_id),'[]') FROM (
+ SELECT id delivery_id,event event_id,recipient recipient_id,endpoint endpoint_id,version version_id,
+ state,reason,origin,due,deadline FROM deliveries WHERE project=$1 AND id>$2 ORDER BY id LIMIT 50) page`
 
 func (e *engine) inspect(query string) func(http.ResponseWriter, *http.Request, string) {
 	return func(w http.ResponseWriter, r *http.Request, project string) {
 		var raw json.RawMessage
 		id := canonical(r.PathValue("id"))
+		after := r.URL.Query().Get("after")
+		if query == deliveryList {
+			id = uuid.Nil.String()
+			if after != "" {
+				id = canonical(after)
+			}
+			if id == "" {
+				reject(w, 400, "invalid_request")
+				return
+			}
+		}
 		if id == "" {
 			reject(w, 404, "not_found")
 			return
 		}
-		err := e.db.QueryRowContext(r.Context(), query, project, id).Scan(&raw)
+		args := []any{project, id}
+		if query == deliveryView {
+			var generation uint64
+			if after != "" {
+				n, err := strconv.ParseUint(after, 10, 31)
+				if err != nil {
+					reject(w, 400, "invalid_request")
+					return
+				}
+				generation = n
+			}
+			args = append(args, int(generation))
+		}
+		err := e.db.QueryRowContext(r.Context(), query, args...).Scan(&raw)
 		if errors.Is(err, sql.ErrNoRows) {
 			reject(w, 404, "not_found")
 		} else if err != nil {
@@ -224,7 +276,7 @@ func (e *engine) exportEvents(w http.ResponseWriter, r *http.Request, project st
 		reject(w, 400, "invalid_request")
 		return
 	}
-	rows, err := e.db.QueryContext(r.Context(), "SELECT e.id,d.id FROM events e JOIN deliveries d ON d.event=e.id WHERE project=$1 AND e.id>$2 ORDER BY e.id LIMIT 100", project, after)
+	rows, err := e.db.QueryContext(r.Context(), "SELECT e.id,d.id FROM events e JOIN deliveries d ON d.event=e.id AND d.source IS NULL WHERE e.project=$1 AND e.id>$2 ORDER BY e.id LIMIT 100", project, after)
 	if err != nil {
 		reject(w, 503, "unavailable")
 		return

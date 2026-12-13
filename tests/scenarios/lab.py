@@ -451,7 +451,8 @@ def v2(l):
 
 if __name__ == "__main__":
     from fleet import compare, v3
-    for stage in (sys.argv[1:] or ["v1", "v2", "v3"]):
+    from lifecycle import v4
+    for stage in (sys.argv[1:] or ["v1", "v2", "v3", "v4"]):
         if stage == "compare":
             for mode in ("pool", "capped", "fair"):
                 for replicas in (1, 2):
@@ -459,4 +460,4 @@ if __name__ == "__main__":
                         compare(Lab(tmp, cleanup), mode, replicas)
             continue
         with tempfile.TemporaryDirectory(prefix="relay-lab-") as tmp, contextlib.ExitStack() as cleanup:
-            {"v1": v1, "v2": v2, "v3": v3}[stage](Lab(tmp, cleanup))
+            {"v1": v1, "v2": v2, "v3": v3, "v4": v4}[stage](Lab(tmp, cleanup))

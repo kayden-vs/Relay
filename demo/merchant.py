@@ -41,9 +41,10 @@ class Merchant(BaseHTTPRequestHandler):
             if abs(time.time() - int(stamp)) > 300:
                 return self.empty(401)
             message = event.encode() + b"." + stamp.encode() + b"." + raw
-            mac = hmac.digest(self.server.key, message, hashlib.sha256)
-            signature = "v1," + base64.b64encode(mac).decode()
-            if not hmac.compare_digest(signature, self.headers["Webhook-Signature"]):
+            def valid(key):
+                mac = hmac.digest(key, message, hashlib.sha256)
+                return hmac.compare_digest("v1," + base64.b64encode(mac).decode(), self.headers["Webhook-Signature"])
+            if not any(valid(key) for key in self.server.keys):
                 return self.empty(401)
             body = json.loads(raw)
             data = body["data"]
@@ -88,10 +89,15 @@ def main(cmd, *args):
     if cmd == "serve":
         with HTTPServer(("127.0.0.1", int(os.environ["DEMO_PORT"])), Merchant) as server:
             server.merchant = str(UUID(os.environ["DEMO_MERCHANT"]))
-            key = Path(os.environ["DEMO_SIGNING_FILE"]).read_text().strip().removeprefix("whsec_")
-            server.key = base64.b64decode(key, validate=True)
-            if len(server.key) < 32:
-                raise ValueError("invalid signing key")
+            server.keys = []
+            for name in ("DEMO_SIGNING_FILE", "DEMO_OVERLAP_FILE"):
+                if name == "DEMO_OVERLAP_FILE" and not os.getenv(name):
+                    continue
+                raw = Path(os.environ[name]).read_text().strip().removeprefix("whsec_")
+                key = base64.b64decode(raw, validate=True)
+                if len(key) < 32:
+                    raise ValueError("invalid signing key")
+                server.keys.append(key)
             server.serve_forever()
     with database() as db:
         if cmd == "init":

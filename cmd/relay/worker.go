@@ -65,7 +65,7 @@ func (e *engine) dispatch(ctx context.Context, j job) outcome {
 	}
 	// Recheck current authority after claim; a paused, superseded worker must not start a fresh send.
 	var ok bool
-	err = e.db.QueryRowContext(ctx, `SELECT d.state='leased' AND d.generation=$2 AND d.deadline>clock_timestamp() AND ep.enabled AND ep.signing_key IS NOT DISTINCT FROM $3::uuid FROM deliveries d JOIN events e ON e.id=d.event JOIN endpoints ep ON (ep.project,ep.recipient,ep.id)=(e.project,e.recipient,e.endpoint) WHERE d.id=$1`, j.id, j.generation, j.key).Scan(&ok)
+	err = e.db.QueryRowContext(ctx, `SELECT d.state='leased' AND d.generation=$2 AND d.deadline>clock_timestamp() AND ep.enabled AND ep.signing_key IS NOT DISTINCT FROM $3::uuid FROM deliveries d JOIN events e ON e.id=d.event JOIN endpoints ep ON (ep.project,ep.recipient,ep.id)=(e.project,e.recipient,d.endpoint) WHERE d.id=$1`, j.id, j.generation, j.key).Scan(&ok)
 	if err != nil {
 		return outcome{state: "pending", reason: "authority_unavailable"}
 	}

@@ -119,6 +119,15 @@ func (t *telemetry) handler() http.Handler {
 			http.Error(w, "metrics unavailable", 503)
 			return
 		}
+		var retained, lag float64
+		if t.db.QueryRowContext(ctx, `SELECT coalesce(sum(octet_length(body)),0),
+ greatest(0,extract(epoch FROM now()-min(payload_expires)))
+ FROM events JOIN payloads ON event=events.id`).Scan(&retained, &lag) != nil {
+			http.Error(w, "metrics unavailable", 503)
+			return
+		}
+		reg.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "relay_payload_bytes", Help: "Retained envelope bytes."}, func() float64 { return retained }),
+			prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "relay_cleanup_lag_seconds", Help: "Oldest retained payload past expiry."}, func() float64 { return lag }))
 		var expired float64
 		if t.db.QueryRowContext(ctx, "SELECT count(*) FROM observations WHERE kind='expiry'").Scan(&expired) != nil {
 			http.Error(w, "metrics unavailable", 503)

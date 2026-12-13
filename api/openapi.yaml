@@ -104,14 +104,33 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
         '503': {$ref: '#/components/responses/Error'}
+  /v1/deliveries:
+    get:
+      security: [{publisher: []}]
+      summary: List up to 50 project deliveries by ascending delivery UUID including recovery runs
+      parameters:
+        - {name: after, in: query, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: Delivery summaries with event and destination IDs, state, origin, reason, due and deadline}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
   /v1/deliveries/{id}:
     get:
       x-stage: V1
       summary: Inspect owned delivery state and its attempt observations
       security: [{publisher: []}]
-      parameters: [{$ref: '#/components/parameters/ID'}]
+      parameters:
+        - {$ref: '#/components/parameters/ID'}
+        - {name: after, in: query, schema: {type: integer, minimum: 0, maximum: 2147483647}}
       responses:
-        '200': {description: Delivery state and history including unknown outcomes}
+        '200':
+          description: >-
+            State, source, version, original deadline, payload availability and redrive
+            eligibility before quota checks. At most 16 retained attempts in ascending
+            generation order. Pass the last generation as after. Observations include
+            late results and lease expiry. Response excerpts are private.
+        '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
         '503': {$ref: '#/components/responses/Error'}
