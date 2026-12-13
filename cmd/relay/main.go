@@ -102,6 +102,7 @@ func run(ctx context.Context, role string, log *slog.Logger) error {
 	workCtx, stopWork := context.WithCancel(ctx)
 	finished := make(chan struct{})
 	if role == "api" {
+		mux.HandleFunc("POST /v1/recipients/{recipientID}/events", meters.acceptance(e.authorized(e.accept)))
 		mux.HandleFunc("POST /v1/recipients/{recipientID}/endpoints/{endpointID}/events", meters.acceptance(e.authorized(e.accept)))
 		mux.HandleFunc("GET /v1/events/{id}", e.authorized(e.inspect(eventView)))
 		mux.HandleFunc("GET /v1/events", e.authorized(e.exportEvents))
@@ -126,7 +127,7 @@ func run(ctx context.Context, role string, log *slog.Logger) error {
 }
 
 func ready(ctx context.Context, db *sql.DB) bool {
-	const query = `SELECT version_id = 4 AND is_applied AND to_regclass('public.deliveries') IS NOT NULL
+	const query = `SELECT version_id = 5 AND is_applied AND to_regclass('public.deliveries') IS NOT NULL
 		FROM public.goose_db_version ORDER BY id DESC LIMIT 1`
 	var compatible bool
 	return db.QueryRowContext(ctx, query).Scan(&compatible) == nil && compatible

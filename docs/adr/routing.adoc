@@ -1,0 +1,10 @@
+= 013. One recipient, one routing snapshot
+:revdate: 2026-12-13
+
+The URL selects an endpoint UUID or the literal fingerprint field subscriptions. Event type comes from the submitted body. The explicit route keeps its V1 fingerprint and response. Both routes authenticate and check ownership before replay. A matching event key reads the event_receipts view, which includes only original delivery IDs and persisted version selections. Subsequent runs and changes in configuration cannot enter that receipt.
+
+All supported configuration changes and admissions take transaction advisory lock 731426. At READ COMMITTED a single statement after that lock reads exact subscription membership, enabled flags and endpoint versions together. Its statement snapshot fixes the decision if the transaction commits. The composite subscription primary key collapses repeated subscriptions. Foreign keys enforce project and recipient membership even for events without deliveries. Operators may provision up to 32 endpoints per recipient so the 20-target limit can reject a real over-cap set. Excluded disabled IDs are bounded by that provisioning ceiling.
+
+Count one retained event, one body and one outstanding unit per enabled target. Persist the immutable event and envelope and insert the entire set of deliveries with one data-modifying CTE. Zero matches commit no_targets. Reject over-cap matches before writing. All targets share one trace parent and event identity. Each has its own deadline, version, state and retry history. A disabled endpoint still blocks old work. An unsubscribed one can finish its prior commitments. No action backfills history.
+
+A background expansion queue would introduce another recovery boundary and require reserving unknown future work. A serializable transaction with application retries would add retry paths for little benefit while admission already serializes. This bounded approach keeps the existing bottleneck and increases transaction time with target count. Measure before raising limits.

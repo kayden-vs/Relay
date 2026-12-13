@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Relay
-  version: 0.1.0
+  version: 0.5.0
   description: >-
     API and worker expose private loopback probes and metrics. Only the API accepts events.
     The trusted operator can provision a project, recipient and endpoint, attach
@@ -29,18 +29,7 @@ paths:
       security: [{publisher: []}]
       parameters:
         - {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 1, maxLength: 256}}
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [type, schema_version, occurred_at, data]
-              properties:
-                type: {type: string}
-                schema_version: {type: string}
-                occurred_at: {type: string, format: date-time}
-                data: {type: object}
+      requestBody: {$ref: '#/components/requestBodies/Submission'}
       responses:
         '202':
           description: Committed acceptance including original identities on replay
@@ -64,6 +53,33 @@ paths:
           headers:
             Retry-After: {schema: {type: integer, minimum: 1}}
         '503': {$ref: '#/components/responses/Error'}
+  /v1/recipients/{recipientID}/events:
+    parameters:
+      - {name: recipientID, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      summary: Snapshot enabled exact-type subscriptions for one owned recipient
+      security: [{publisher: []}]
+      parameters:
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 1, maxLength: 256}}
+      requestBody: {$ref: '#/components/requestBodies/Submission'}
+      responses:
+        '202':
+          description: The committed original routing decision, including zero matches
+          headers:
+            Idempotent-Replay: {schema: {type: boolean}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RoutingReceipt'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '413': {$ref: '#/components/responses/Error'}
+        '429':
+          description: quota_exceeded. No partial acceptance.
+          headers:
+            Retry-After: {schema: {type: integer, minimum: 1}}
+        '503': {$ref: '#/components/responses/Error'}
   /metrics:
     get:
       summary: Private Prometheus exposition on either loopback listener
@@ -78,18 +94,20 @@ paths:
         - {name: after, in: query, schema: {type: string, format: uuid}}
       responses:
         '200':
-          description: Up to 100 original event and delivery identities
+          description: Up to 100 original acceptance receipts in ascending event ID order
           content:
             application/json:
               schema:
                 type: array
                 maxItems: 100
                 items:
-                  type: object
-                  required: [event_id, delivery_id]
-                  properties:
-                    event_id: {type: string, format: uuid}
-                    delivery_id: {type: string, format: uuid}
+                  oneOf:
+                    - {$ref: '#/components/schemas/RoutingReceipt'}
+                    - type: object
+                      required: [event_id, delivery_id]
+                      properties:
+                        event_id: {type: string, format: uuid}
+                        delivery_id: {type: string, format: uuid}
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '503': {$ref: '#/components/responses/Error'}
@@ -100,7 +118,7 @@ paths:
       security: [{publisher: []}]
       parameters: [{$ref: '#/components/parameters/ID'}]
       responses:
-        '200': {description: Immutable event metadata and original targets}
+        '200': {description: Original receipt plus event metadata and current delivery IDs and state counts including recovery runs}
         '401': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
         '503': {$ref: '#/components/responses/Error'}
@@ -111,7 +129,7 @@ paths:
       parameters:
         - {name: after, in: query, schema: {type: string, format: uuid}}
       responses:
-        '200': {description: Delivery summaries with event and destination IDs, state, origin, reason, due and deadline}
+        '200': {description: "Delivery summaries with event and destination IDs, state, origin, reason, due and deadline"}
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '503': {$ref: '#/components/responses/Error'}
@@ -135,6 +153,40 @@ paths:
         '404': {$ref: '#/components/responses/Error'}
         '503': {$ref: '#/components/responses/Error'}
 components:
+  requestBodies:
+    Submission:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [type, schema_version, occurred_at, data]
+            properties:
+              type: {type: string}
+              schema_version: {type: string}
+              occurred_at: {type: string, format: date-time}
+              data: {type: object}
+  schemas:
+    RoutingReceipt:
+      type: object
+      required: [event_id, disposition, targets, disabled_endpoints]
+      properties:
+        event_id: {type: string, format: uuid}
+        disposition: {type: string, enum: [no_targets, targeted]}
+        disabled_endpoints:
+          type: array
+          maxItems: 32
+          items: {type: string, format: uuid}
+        targets:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            required: [endpoint_id, version_id, delivery_id]
+            properties:
+              endpoint_id: {type: string, format: uuid}
+              version_id: {type: string, format: uuid}
+              delivery_id: {type: string, format: uuid}
   securitySchemes:
     publisher: {type: http, scheme: bearer}
   parameters:
@@ -143,7 +195,7 @@ components:
     Error:
       description: >-
         invalid_request (400), unauthorized (401), not_found including inaccessible
-        objects (404), idempotency_conflict or endpoint_disabled (409),
+        objects (404), idempotency_conflict, fanout_limit or endpoint_disabled (409),
         payload_too_large (413), quota_exceeded (429), unavailable (503).
         Retry an ambiguous submission with the same key and exact bytes.
       content:

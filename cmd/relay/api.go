@@ -88,16 +88,14 @@ func fingerprint(fields ...[]byte) []byte {
 	return h.Sum(nil)
 }
 
-type acceptance struct {
-	Event    string `json:"event_id"`
-	Delivery string `json:"delivery_id"`
-}
-
 func (e *engine) accept(w http.ResponseWriter, r *http.Request, project string) {
 	start := time.Now()
 	ctx, span := startAcceptance(r.Context())
 	defer span.End()
 	recipient, endpoint := canonical(r.PathValue("recipientID")), canonical(r.PathValue("endpointID"))
+	if r.PathValue("endpointID") == "" {
+		endpoint = subscriptionSelector
+	}
 	key := r.Header.Get("Idempotency-Key")
 	if recipient == "" || endpoint == "" {
 		reject(w, 404, "not_found")
@@ -123,6 +121,7 @@ func (e *engine) accept(w http.ResponseWriter, r *http.Request, project string) 
 		return
 	}
 	sum := fingerprint([]byte("v1"), []byte(recipient), []byte(endpoint), raw)
+	transactionStart := time.Now()
 	tx, err := e.db.BeginTx(ctx, nil)
 	if err != nil {
 		reject(w, 503, "unavailable")
@@ -134,9 +133,12 @@ func (e *engine) accept(w http.ResponseWriter, r *http.Request, project string) 
 		reject(w, 503, "unavailable")
 		return
 	}
-	var version string
-	var enabled bool
-	err = tx.QueryRowContext(ctx, "SELECT current_version,enabled FROM endpoints WHERE project=$1 AND recipient=$2 AND id=$3 FOR SHARE", project, recipient, endpoint).Scan(&version, &enabled)
+	var owned bool
+	if endpoint == subscriptionSelector {
+		err = tx.QueryRowContext(ctx, "SELECT true FROM recipients WHERE project=$1 AND id=$2", project, recipient).Scan(&owned)
+	} else {
+		err = tx.QueryRowContext(ctx, "SELECT true FROM endpoints WHERE project=$1 AND recipient=$2 AND id=$3", project, recipient, endpoint).Scan(&owned)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		reject(w, 404, "not_found")
 		return
@@ -145,9 +147,9 @@ func (e *engine) accept(w http.ResponseWriter, r *http.Request, project string) 
 		reject(w, 503, "unavailable")
 		return
 	}
-	var result acceptance
+	var result json.RawMessage
 	var prior []byte
-	err = tx.QueryRowContext(ctx, "SELECT e.id,d.id,e.fingerprint FROM events e JOIN deliveries d ON d.event=e.id AND d.source IS NULL WHERE e.project=$1 AND e.idem_key=$2", project, key).Scan(&result.Event, &result.Delivery, &prior)
+	err = tx.QueryRowContext(ctx, "SELECT receipt,fingerprint FROM event_receipts WHERE project=$1 AND idem_key=$2", project, key).Scan(&result, &prior)
 	if err == nil {
 		if !bytes.Equal(prior, sum) {
 			reject(w, 409, "idempotency_conflict")
@@ -161,18 +163,26 @@ func (e *engine) accept(w http.ResponseWriter, r *http.Request, project string) 
 		reject(w, 503, "unavailable")
 		return
 	}
-	if !enabled {
+	decision, err := resolveTargets(ctx, tx, project, recipient, endpoint, body.Type)
+	if err != nil {
+		reject(w, 503, "unavailable")
+		return
+	}
+	if len(decision.targets) > fanoutLimit {
+		reject(w, 409, "fanout_limit")
+		return
+	}
+	if endpoint != subscriptionSelector && len(decision.targets) == 0 {
 		reject(w, 409, "endpoint_disabled")
 		return
 	}
-	result = acceptance{uuid.NewString(), uuid.NewString()}
-	body.ID = result.Event
+	body.ID = uuid.NewString()
 	encoded, err := json.Marshal(body)
 	if err != nil || len(encoded) > e.p.Envelope {
 		reject(w, 413, "payload_too_large")
 		return
 	}
-	fits, err := e.p.admit(ctx, tx, project, recipient, 1, len(encoded), 1)
+	fits, err := e.p.admit(ctx, tx, project, recipient, 1, len(encoded), len(decision.targets))
 	if err != nil {
 		reject(w, 503, "unavailable")
 		return
@@ -182,26 +192,28 @@ func (e *engine) accept(w http.ResponseWriter, r *http.Request, project string) 
 		reject(w, 429, "quota_exceeded")
 		return
 	}
-	_, err = tx.ExecContext(ctx, `WITH accepted AS (INSERT INTO events(id,project,recipient,endpoint,version,idem_key,fingerprint,traceparent,event_type) VALUES($1,$2,$3,$4,$5,$6,$7,$14,$15) RETURNING created_at,payload_expires),
- payload AS (INSERT INTO payloads VALUES($1,$8))
- INSERT INTO deliveries(id,event,project,recipient,endpoint,version,deadline,budget,base_ms,cap_ms) SELECT $9,$1,$2,$3,$4,$5,least(payload_expires,created_at+$10*interval '1 ms'),$11,$12,$13 FROM accepted`, result.Event, project, recipient, endpoint, version, key, sum, encoded, result.Delivery, e.p.AgeMS, e.p.Attempts, e.p.BaseMS, e.p.CapMS, traceParent(ctx), body.Type)
+	err = e.p.persistAcceptance(ctx, tx, project, recipient, endpoint, key, sum, encoded, body, decision)
+	if err == nil {
+		err = tx.QueryRowContext(ctx, "SELECT receipt FROM event_receipts WHERE id=$1", body.ID).Scan(&result)
+	}
 	if err != nil || tx.Commit() != nil {
 		reject(w, 503, "unavailable")
 		return
 	}
+	transactionTime := time.Since(transactionStart)
 	checkpoint("accepted")
 	w.Header().Set("Idempotent-Replay", "false")
 	reply(w, 202, result)
-	e.log.Info("accepted", "event", result.Event, "delivery", result.Delivery, "trace_id", span.SpanContext().TraceID().String(), "elapsed", time.Since(start))
+	e.log.Info("accepted", "event", body.ID, "targets", len(decision.targets), "transaction_us", transactionTime.Microseconds(), "trace_id", span.SpanContext().TraceID().String(), "elapsed", time.Since(start))
 }
 
-const eventView = `SELECT jsonb_build_object('event_id',e.id,'recipient_id',e.recipient,'endpoint_id',e.endpoint,
+const eventView = `SELECT r.receipt || jsonb_build_object('event_id',e.id,'recipient_id',e.recipient,'endpoint_id',e.endpoint,
  'version_id',e.version,'created_at',e.created_at,'type',e.event_type,'payload_expires',e.payload_expires,
  'payload_available',EXISTS(SELECT 1 FROM payloads WHERE event=e.id),
  'deliveries',coalesce((SELECT jsonb_agg(id ORDER BY source IS NOT NULL,id) FROM deliveries WHERE event=e.id),'[]'),
  'counts',coalesce((SELECT jsonb_object_agg(state,n) FROM
  (SELECT state,count(*) n FROM deliveries WHERE event=e.id GROUP BY state) counts),'{}'))
- FROM events e WHERE e.project=$1 AND e.id=$2`
+ FROM events e JOIN event_receipts r ON r.id=e.id WHERE e.project=$1 AND e.id=$2`
 
 const deliveryView = `SELECT jsonb_build_object('delivery_id',d.id,'event_id',d.event,
  'recipient_id',d.recipient,'endpoint_id',d.endpoint,'version_id',d.version,'current_version',ep.current_version,
@@ -276,16 +288,16 @@ func (e *engine) exportEvents(w http.ResponseWriter, r *http.Request, project st
 		reject(w, 400, "invalid_request")
 		return
 	}
-	rows, err := e.db.QueryContext(r.Context(), "SELECT e.id,d.id FROM events e JOIN deliveries d ON d.event=e.id AND d.source IS NULL WHERE e.project=$1 AND e.id>$2 ORDER BY e.id LIMIT 100", project, after)
+	rows, err := e.db.QueryContext(r.Context(), "SELECT receipt FROM event_receipts WHERE project=$1 AND id>$2 ORDER BY id LIMIT 100", project, after)
 	if err != nil {
 		reject(w, 503, "unavailable")
 		return
 	}
 	defer rows.Close()
-	records := []acceptance{}
+	records := []json.RawMessage{}
 	for rows.Next() {
-		var v acceptance
-		if rows.Scan(&v.Event, &v.Delivery) != nil {
+		var v json.RawMessage
+		if rows.Scan(&v) != nil {
 			reject(w, 503, "unavailable")
 			return
 		}

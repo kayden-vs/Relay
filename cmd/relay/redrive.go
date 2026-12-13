@@ -13,13 +13,13 @@ import (
 )
 
 type auditEntry struct {
-	project, action, target, related, event, reason string
+	project, action, target, related, event, reason, eventType string
 }
 
 func (a auditEntry) record(ctx context.Context, tx *sql.Tx) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO operator_audit(project,actor,action,target,related,event,reason)
- VALUES($1,$2,$3,nullif($4,'')::uuid,nullif($5,'')::uuid,nullif($6,'')::uuid,$7)`,
-		a.project, fmt.Sprintf("uid:%d", os.Geteuid()), a.action, a.target, a.related, a.event, a.reason)
+	_, err := tx.ExecContext(ctx, `INSERT INTO operator_audit(project,actor,action,target,related,event,reason,event_type)
+ VALUES($1,$2,$3,nullif($4,'')::uuid,nullif($5,'')::uuid,nullif($6,'')::uuid,$7,nullif($8,''))`,
+		a.project, fmt.Sprintf("uid:%d", os.Geteuid()), a.action, a.target, a.related, a.event, a.reason, a.eventType)
 	return err
 }
 
@@ -93,5 +93,5 @@ func redrive(ctx context.Context, tx *sql.Tx, project, source, version, key, rea
 	if n, _ := res.RowsAffected(); n != 1 {
 		return "", errors.New("payload expired")
 	}
-	return id, (auditEntry{project, "redrive", id, source, event, reason}).record(ctx, tx)
+	return id, (auditEntry{project: project, action: "redrive", target: id, related: source, event: event, reason: reason}).record(ctx, tx)
 }

@@ -15,7 +15,7 @@ import (
 )
 
 func operator(ctx context.Context, db *sql.DB, args []string) error {
-	usage := errors.New("usage: relay operator reconcile | audit PROJECT [AFTER] | cleanup PROJECT preview|apply | cancel PROJECT DELIVERY REASON | redrive PROJECT SOURCE VERSION KEY REASON | rotate PROJECT RECIPIENT ENDPOINT KEY | revoke-signing PROJECT KEY | project | recipient PROJECT | issue PROJECT | revoke PROJECT TOKEN_ID | endpoint PROJECT RECIPIENT KEY_ID URL | edit PROJECT RECIPIENT ENDPOINT URL | enable|disable|review PROJECT RECIPIENT ENDPOINT")
+	usage := errors.New("usage: relay operator subscribe|unsubscribe PROJECT RECIPIENT ENDPOINT TYPE | reconcile | audit PROJECT [AFTER] | cleanup PROJECT preview|apply | cancel PROJECT DELIVERY REASON | redrive PROJECT SOURCE VERSION KEY REASON | rotate PROJECT RECIPIENT ENDPOINT KEY | revoke-signing PROJECT KEY | project | recipient PROJECT | issue PROJECT | revoke PROJECT TOKEN_ID | endpoint PROJECT RECIPIENT KEY_ID URL | edit PROJECT RECIPIENT ENDPOINT URL | enable|disable|review PROJECT RECIPIENT ENDPOINT")
 	if len(args) == 0 {
 		return usage
 	}
@@ -112,6 +112,18 @@ func operator(ctx context.Context, db *sql.DB, args []string) error {
 			return err
 		}
 		return commitOutput(tx, "cancelled")
+	case "subscribe", "unsubscribe":
+		if len(args) != 5 || len(args[4]) == 0 || len(args[4]) > 256 {
+			return usage
+		}
+		audit.target, audit.eventType = args[3], args[4]
+		if args[0] == "subscribe" {
+			res, err = tx.ExecContext(ctx, `INSERT INTO subscriptions(project,recipient,endpoint,event_type) VALUES($1,$2,$3,$4)
+ ON CONFLICT(project,recipient,event_type,endpoint) DO UPDATE SET enabled=true`, args[1], args[2], args[3], args[4])
+		} else {
+			res, err = tx.ExecContext(ctx, "UPDATE subscriptions SET enabled=false WHERE project=$1 AND recipient=$2 AND endpoint=$3 AND event_type=$4", args[1], args[2], args[3], args[4])
+		}
+		output = args[0]
 	case "rotate":
 		if len(args) != 5 {
 			return usage
@@ -172,7 +184,9 @@ func operator(ctx context.Context, db *sql.DB, args []string) error {
 			if err = registerSigner(ctx, tx, args[1], args[3]); err != nil {
 				return err
 			}
-			res, err = tx.ExecContext(ctx, "INSERT INTO endpoints(project,recipient,id,current_version,signing_key) SELECT $1,$2,$3,$4,$5 WHERE (SELECT count(*) FROM endpoints WHERE project=$1 AND recipient=$2)<10", args[1], args[2], id, version, args[3])
+			res, err = tx.ExecContext(ctx, `INSERT INTO endpoints(project,recipient,id,current_version,signing_key)
+ SELECT $1,$2,$3,$4,$5 WHERE (SELECT count(*) FROM endpoints WHERE project=$1 AND recipient=$2)<32`,
+				args[1], args[2], id, version, args[3])
 		} else {
 			id = args[3]
 			res, err = tx.ExecContext(ctx, "UPDATE endpoints SET current_version=$4 WHERE project=$1 AND recipient=$2 AND id=$3", args[1], args[2], id, version)

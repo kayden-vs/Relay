@@ -68,6 +68,8 @@ const sweep = `WITH due AS (
 UPDATE deliveries d SET state=CASE WHEN due.reason IN ('deadline','attempt_budget') THEN 'exhausted' ELSE 'blocked' END,
  reason=due.reason FROM due WHERE d.id=due.id`
 
+// Rank within each recipient by distance to the next turn in [new, new, retry, recovery].
+// All reservation identity columns are NOT NULL, including for subscription deliveries.
 const candidate = `WITH active AS MATERIALIZED (SELECT * FROM reservations)
 SELECT d.id,e.id,e.project,e.recipient,v.url,ep.signing_key,b.body,d.generation,d.budget,
  d.base_ms,d.cap_ms,d.deadline,d.state,e.traceparent,e.created_at,d.due,r.next_class,d.origin
@@ -79,9 +81,10 @@ WHERE state IN ('pending','blocked') AND due<=statement_timestamp() AND deadline
  AND generation<budget AND reason<>'egress_denied' AND ep.enabled AND ep.signing_key IS NOT NULL
  AND (d.origin='original' OR (SELECT count(*) FROM active WHERE origin='recovery') < $5)
  AND ($1='pool' OR (
- NOT EXISTS (SELECT 1 FROM active GROUP BY project HAVING count(*) >= $2 AND project=e.project)
- AND NOT EXISTS (SELECT 1 FROM active GROUP BY project,recipient HAVING count(*) >= $3 AND (project,recipient)=(e.project,e.recipient))
- AND NOT EXISTS (SELECT 1 FROM active GROUP BY project,recipient,endpoint HAVING count(*) >= $4 AND (project,recipient,endpoint)=(e.project,e.recipient,d.endpoint))))
+ e.project NOT IN (SELECT project FROM active GROUP BY project HAVING count(*) >= $2)
+ AND (e.project,e.recipient) NOT IN (SELECT project,recipient FROM active GROUP BY project,recipient HAVING count(*) >= $3)
+ AND (e.project,e.recipient,d.endpoint) NOT IN (SELECT project,recipient,endpoint FROM active
+   GROUP BY project,recipient,endpoint HAVING count(*) >= $4)))
 ORDER BY CASE WHEN $1='fair' THEN p.last_grant END, CASE WHEN $1='fair' THEN p.id END,
  CASE WHEN $1='fair' THEN r.last_grant END, CASE WHEN $1='fair' THEN r.id END,
  CASE WHEN $1='fair' THEN
