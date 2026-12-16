@@ -176,15 +176,23 @@ def drill(l):
         kept = capture()
         lab.stopped(m["proc"])
         assert sql("SELECT count(*) FROM reservations") == "1"
+        retained_bytes = int(sql("SELECT sum(octet_length(body)) FROM payloads"))
         proof["backup"] = run("backup", backup)
         assert backup.stat().st_mode & 0o077 == 0 and kept[1] not in backup.read_bytes()
         m["proc"].send_signal(signal.SIGCONT)
         acknowledged(3)
         assert not run("check")
+        run("sql", "-c", "INSERT INTO goose_db_version(version_id,is_applied) VALUES(999,true)")
+        assert request("/readyz")[0] == 503 and not l.probe(WORKER+"/readyz")
+        assert request(path, kept[1], "incompatible")[0] == 503
+        run("sql", "-c", "DELETE FROM goose_db_version WHERE version_id=999")
+        assert request("/readyz")[0] == 200 and l.probe(WORKER+"/readyz")
         parent = sql(f"SELECT traceparent FROM events WHERE id='{kept[2]}'").split("-")[1]
         def dispatch_link():
             entries = os.pread(worker.lablog.fileno(), 1 << 20, 0).splitlines()
-            trace = next(json.loads(row)["trace_id"] for row in entries if b'"attempt":' in row)
+            trace = next((json.loads(row)["trace_id"] for row in entries if b'"attempt":' in row), None)
+            if not trace:
+                return False
             return any(bytes.fromhex(parent) in span and bytes.fromhex(trace) in span and b"dispatch" in span
                        for span in spans)
         lab.wait(dispatch_link)
@@ -218,10 +226,16 @@ def drill(l):
     env["RELAY_DB_PORT"] = str(lab.port())
     run("init")
     try:
+        broken = backup.with_suffix(".broken")
+        broken.write_bytes(backup.read_bytes()[:64])
+        run("restore", broken, fail=True)
+        run("open", fail=True)
+        assert sql("SELECT count(*) FROM pg_tables WHERE schemaname='public'") == "0"
         run("restore", backup)
+        run("restore", backup, fail=True)
         proof["restored"] = json.loads(op("reconcile"))
         assert proof["restored"] == dict(events=3, outstanding=1, reservations=1, missing_attempts=0,
-                                         over_limit_groups=0, payload_bytes=proof["restored"]["payload_bytes"])
+                                         over_limit_groups=0, payload_bytes=retained_bytes)
         assert sql("SELECT count(*) FROM pg_roles WHERE rolcanlogin AND rolname IN ('relay_api','relay_worker')") == "0"
         assert sql("SELECT count(*) FROM endpoints WHERE enabled OR signing_key IS NOT NULL") == "0"
         assert sql("SELECT count(*) FROM publisher_keys WHERE NOT revoked") == "0"

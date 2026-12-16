@@ -18,7 +18,7 @@ paths:
       summary: Dependency, permission and schema readiness, available on either role
       responses:
         '200': {description: Compatible database available}
-        '503': {description: Database, critical grants or schema unavailable}
+        '503': {description: "Database, critical grants or schema unavailable"}
   /v1/recipients/{recipientID}/endpoints/{endpointID}/events:
     parameters:
       - {name: recipientID, in: path, required: true, schema: {type: string, format: uuid}}
