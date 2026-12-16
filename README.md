@@ -2,7 +2,48 @@
 
 Relay is a self-hosted webhook delivery service built with Go and PostgreSQL. A publisher submits an event to one operator-approved endpoint or to the matching subscriptions of **one recipient**. Relay returns `202 Accepted` after PostgreSQL commits the event, exact outbound body bytes and every delivery intent. Separate workers sign and deliver each target independently.
 
-V5 supports local development and access-controlled synthetic staging. Keep the API, diagnostics, database and operator credentials private. Public onboarding, arbitrary destinations and production recovery are outside this release.
+The V7 core is designed for a trusted operator running a private service. The examples use synthetic payments. There is no public signup, arbitrary URL submission, payment processing or claim of production usage.
+
+```mermaid
+flowchart LR
+  P[Capture] --> O[(Producer DB<br/>payments and outbox)]
+  O --> S[Publisher]
+  S -->|stable key and bytes| A[Relay API]
+  A -->|commit before 202| D[(Relay DB<br/>events, deliveries, attempts)]
+  D -->|claim and fence| W[Relay workers]
+  W -->|signed POST| M[Merchant receiver]
+  M --> R[(Receiver DB<br/>receipts and effects)]
+  R -->|commit before 2xx| M
+  W -->|record observation| D
+```
+
+**What can repeat?** A worker can die after the receiver commits. Relay records an unknown outcome when the lease is reclaimed and can send the same event ID again. The [merchant example](docs/receiver.adoc) deduplicates each projection locally. A restore can also lose an acceptance and create a new Relay ID on replay. The demo protects each capture with a separate payment identity. Relay alone cannot guarantee exactly-once external effects or strict order.
+
+## Run the short demo
+
+Use an unprivileged Linux account with the Go version in `go.mod`, Make, Python 3.12 with venv (use the matching interpreter name below), PostgreSQL 18 server and client tools, util-linux and iproute2. Put `initdb` and `pg_ctl` on PATH. The isolated commands require user and network namespaces. Run from the repository root.
+
+```sh
+python3.12 -m venv .dev/demo-env
+.dev/demo-env/bin/pip install -r demo/requirements.txt
+make demo DEMO_PYTHON=.dev/demo-env/bin/python
+```
+
+Watch one merchant acknowledge while another returns 429. The recovering merchant commits but disconnects before replying. The worker retries, and the final comparison should show two acknowledgements, four HTTP receipts, two effects and zero discrepancies. The command creates and removes its own PostgreSQL cluster.
+
+## Operate and measure
+
+| Goal | Starting point |
+| --- | --- |
+| Run a restricted TLS service, diagnose a stalled worker or restore a dump | [Private deployment and incident runbook](docs/runbooks/private.adoc) |
+| Exercise the compatible upgrade and both restore cases | `make recovery DEMO_PYTHON=.dev/demo-env/bin/python` with full Git history, GnuPG, OpenSSL and curl |
+| Check the 38 recorded load runs | `python3 benchmarks/report.py` and the [performance study](benchmarks/README.adoc) |
+| Repeat the study | `make study DEMO_PYTHON=.dev/demo-env/bin/python` |
+| Review the tested claims and boundaries | [V6 operations](docs/stages/V6.md) and [V7 release](docs/stages/V7.md) |
+
+In the [synthetic study](benchmarks/README.adoc), 25,740 submissions produced 22,908 accepted events and 2,832 quota refusals. All 23,598 delivery obligations eventually matched distinct receiver effects. At 80 submissions/s for 18 seconds a single four-slot worker had 75 and 73 deliveries unfinished at cutoff. With two workers sharing four slots the same workload had one unfinished in each run. The second process also adds database connections.
+
+The private deployment and all benchmarks share one host. A PostgreSQL restart preserves committed data with durable storage intact. Losing the disk requires a separate backup. The [restore drill](benchmarks/v6-recovery.json) used another cluster on the same disk. Operational costs include PostgreSQL connections, queue scans, retained data, signing-key distribution and backup verification. PostgreSQL provides the durable handoff and scheduler coordination directly. [Architecture decisions](docs/adr/foundation.adoc) cover the tradeoffs. Kafka and Redis are optional and absent from this release.
 
 ## Run the payment lab
 
@@ -10,7 +51,7 @@ V5 supports local development and access-controlled synthetic staging. Keep the 
 docker compose --profile demo run --build --rm payment-lab
 ```
 
-The disposable lab runs V1 through V5. It checks lost responses and worker crashes, competes for fleet capacity, rotates and revokes keys, tests cleanup boundaries and sends one merchant's payment to two independent projections. One projection acknowledges while the other exhausts its retries. Redrive repairs the failed projection with the original event ID. The reconciler compares producer, Relay and merchant records and must also detect a deliberately removed effect.
+The disposable Docker lab runs the V1 through V5 regression scenarios on the current schema. It checks lost responses and worker crashes, competes for fleet capacity, rotates and revokes keys, tests cleanup boundaries and sends one merchant's payment to two independent projections. One projection acknowledges while the other exhausts its retries. Redrive repairs the failed projection with the original event ID. The reconciler compares producer, Relay and merchant records and must also detect a deliberately removed effect.
 
 In the [recorded failure run](benchmarks/v1-v2-local.json), all 41 payments were accounted for. One exhausted delivery still had a committed merchant effect.
 
@@ -25,7 +66,7 @@ make build
 bin/relay migrate
 ```
 
-For an existing database, stop older roles before migration. Schema 5 includes a forward-only payload migration. Allow space for a copy of retained bodies. Start the API, worker and receiver using the [local fixture walkthrough](docs/stages/V1.md#operate-the-local-fixture). The API listens on `127.0.0.1:8080` and the worker on `127.0.0.1:8081`. Both expose `/livez`, `/readyz` and `/metrics`. Use matching `RELAY_PROFILE` settings across roles and the CLI.
+This local development path uses a shared database owner. For an existing database, follow the [upgrade instructions](docs/runbooks/private.adoc) or stop older roles before migration. Schema 6 adds the eligibility timestamp. If crossing schema 4, allow space for a copy of retained payloads. Start the API, worker and receiver using the [local fixture walkthrough](docs/stages/V1.md#operate-the-local-fixture). The API listens on `127.0.0.1:8080` and the worker on `127.0.0.1:8081`. Both expose `/livez`, `/readyz` and `/metrics`. Use matching `RELAY_PROFILE` settings across roles and the CLI.
 
 ## Choose the delivery targets
 
@@ -70,14 +111,12 @@ Schedule repeated bounded cleanup passes per project. Payloads expire after seve
 | Command | What it verifies |
 | --- | --- |
 | `make check` | Go formatting, static analysis, race-enabled tests and compilation |
-| `make smoke` | Schema readiness and recovery across a PostgreSQL restart |
+| `make smoke` | Docker Compose schema readiness and recovery across a PostgreSQL restart |
 | `make vuln` | Go vulnerability findings for the selected toolchain and dependencies |
 
-For the native lab, install Python 3.11 or later with virtual environment support and the PostgreSQL 18 client and server tools. Put `initdb` and `pg_ctl` on your path and run as a regular user.
+For the native lab, use the environment from the short demo.
 
 ```sh
-python3 -m venv .dev/demo-env
-.dev/demo-env/bin/pip install -r demo/requirements.txt
 make lab DEMO_PYTHON=.dev/demo-env/bin/python
 .dev/demo-env/bin/python tests/scenarios/lab.py compare
 ```

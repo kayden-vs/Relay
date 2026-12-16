@@ -24,10 +24,17 @@ scripts/private operator issue "$project" > "$RELAY_HOME/token"
 python3 demo/fixture.py & receiver=$!
 scripts/private api & api=$!
 scripts/private worker & worker=$!
-curl --noproxy '*' --cacert "$RELAY_HOME/api.crt" -fsS https://127.0.0.1:8080/readyz
+curl --noproxy '*' --cacert "$RELAY_HOME/api.crt" --retry 4 --retry-connrefused -fsS https://127.0.0.1:8080/readyz
+scripts/private operator subscribe "$project" "$recipient" "$endpoint" sample
+curl -fsS --noproxy '*' --cacert "$RELAY_HOME/api.crt" \
+  -H "Authorization: Bearer $(cat "$RELAY_HOME/token")" \
+  -H 'Idempotency-Key: subscribed-1' -H 'Content-Type: application/json' \
+  --data-binary '{"type":"sample","schema_version":"1","occurred_at":"2026-12-13T00:00:00Z","data":{}}' \
+  "https://127.0.0.1:8080/v1/recipients/$recipient/events"
+scripts/private operator reconcile
 ----
 
-Use the README submission example with `scripts/private operator`, `$RELAY_HOME/token`, HTTPS, `--noproxy '*'` and `--cacert "$RELAY_HOME/api.crt"`. The fixture verifies and acknowledges. The recovery drill uses the full merchant database. Keep signing material readable only by the owner. Replace the certificate pair before 30 days, restart the API and redistribute trust. Keep clocks synchronized. Stop the publisher, TERM both roles, allow 12 seconds for shutdown including result persistence and telemetry, then stop the fixture and database before exiting the shell.
+The fixture verifies and acknowledges. Repeat reconcile after the worker logs http_ack to see outstanding return to zero. The recovery drill uses the full merchant database. Keep signing material readable only by the owner. Replace the certificate pair before 30 days, restart the API and redistribute trust. Keep clocks synchronized. Stop the publisher, TERM both roles, allow 12 seconds for shutdown including result persistence and telemetry, then stop the fixture and database before exiting the shell.
 
 [source,bash]
 ----
