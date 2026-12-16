@@ -4,3 +4,11 @@
 The original V5 readiness check rejects any future version. Roll out a bridge release first. It accepts schema 5 and the reviewed additive schema 6 only. Migrate once with the newer binary. Keep old writes valid. The final release may then require 6. Roll back the application to the bridge while keeping the new schema. Giving every binary an open-ended minimum version would also admit destructive future changes.
 
 Gate actual requests, claims and operator commands on compatibility. Readiness alone requires a cooperating load balancer and cannot stop a polling worker. Extra database round trips trade throughput for a check that can also recover across database restarts. Finish previously allocated work under the generation fence. Quiesce roles for any incompatible DDL.
+
+Schema 6 stores the due time on the immutable attempt because completion overwrites delivery.due. Old writes omit it. A backfill from the latest due would manufacture evidence. The migration takes a short table lock without rewriting the old rows. For large changes, measure on a restored copy first, schedule a maintenance window and use independently resumable, bounded batches for genuine backfills.
+
+== 015. Restore without authority
+
+Use a private Linux network namespace and a single PostgreSQL 18 cluster for the service. Trust the operating user. Restrict runtime database writes by role. Dump only Relay with pg_dump. A separately kept high-entropy passphrase protects each GnuPG archive. This is easier to exercise than continuous WAL archiving but loses newer transactions. A new cluster generates new database and TLS credentials, starts both runtime logins disabled and restores no grants from the dump. Assume no trustworthy revocation inventory. Revoke every old publisher and signing reference and disable all endpoints in one audited transaction. Rotate, review destinations, reauthorize and enable explicitly. This sacrifices availability to avoid resurrecting revoked authority.
+
+An event key lost with the database cannot protect a publisher replay. The merchant also enforces capture uniqueness by merchant and payment. Event-only deduplication would apply a second effect after a new ID. Business deduplication assumes that one payment has one capture and identical amount and currency. Different domains need their own uniqueness and conflict policy.

@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+git archive 96e5673 cmd go.mod go.sum migrations | tar -x -C "$tmp"
+out="$PWD/bin/relay-bridge"
+(cd "$tmp" && go build -o "$out" ./cmd/relay)

@@ -1,0 +1,83 @@
+= Operate the isolated synthetic service
+
+== Start and stop
+
+Use an unprivileged Linux account with network and user namespaces, util-linux, iproute2, GNU coreutils, Go, Git, PostgreSQL 18 server and client commands, curl, OpenSSL, GnuPG 2.4 and the README Python environment. Use the same isolated shell throughout. No host port is published. For a disposable complete rehearsal use `make recovery DEMO_PYTHON=.dev/demo-env/bin/python` from a checkout containing bridge commit 96e5673.
+
+[source,bash]
+----
+make build
+scripts/isolated bash
+umask 077
+export RELAY_HOME="$PWD/.dev/private"
+scripts/private init
+scripts/private migrate
+scripts/private open
+project=$(scripts/private operator project)
+recipient=$(scripts/private operator recipient "$project")
+key=$(python3 -c 'import uuid; print(uuid.uuid4())')
+mkdir -p "$RELAY_HOME/signing/$project"
+export DEMO_SIGNING_FILE="$RELAY_HOME/signing/$project/$key"
+openssl rand -base64 32 > "$DEMO_SIGNING_FILE"
+endpoint=$(scripts/private operator endpoint "$project" "$recipient" "$key" http://127.0.0.1:18090/hook)
+scripts/private operator issue "$project" > "$RELAY_HOME/token"
+python3 demo/fixture.py & receiver=$!
+scripts/private api & api=$!
+scripts/private worker & worker=$!
+curl --noproxy '*' --cacert "$RELAY_HOME/api.crt" -fsS https://127.0.0.1:8080/readyz
+----
+
+Use the README submission example with `scripts/private operator`, `$RELAY_HOME/token`, HTTPS, `--noproxy '*'` and `--cacert "$RELAY_HOME/api.crt"`. The fixture verifies and acknowledges. The recovery drill uses the full merchant database. Keep signing material readable only by the owner. Replace the certificate pair before 30 days, restart the API and redistribute trust. Keep clocks synchronized. Stop the publisher, TERM both roles, allow 12 seconds for shutdown including result persistence and telemetry, then stop the fixture and database before exiting the shell.
+
+[source,bash]
+----
+kill -TERM "$api" "$worker"
+wait "$api" "$worker"
+kill "$receiver"
+scripts/private stop
+----
+
+For a restart use `scripts/private start` in a fresh isolated shell with the same home and port, restore the fixture variables and restart the three processes. Leave the private cluster bound to the default port 55432 or choose RELAY_DB_PORT before init and preserve it. The credentials, signing directory and cluster live in RELAY_HOME. Do not repeat init on an existing home. The default profile gives four slots and 64 listener connections per role. Each process has a four-connection pool, 256 file descriptors, two Go execution contexts and a 128 MiB Go soft memory target. Allow at least 16 PostgreSQL connections for one API, worker, operator and migration, plus administration, backup, maintenance and spare capacity. Schedule V4 cleanup per project and monitor growth. Keep operational output private. Retain diagnostic logs for one day in the demo, rotate postgres.log after stopping or via a log manager, and remove the isolated test directory after a disposable run. No remote log retention is configured.
+
+== Upgrade
+
+Run `scripts/build-bridge` before entering isolation. On schema 5 replace the original roles with `RELAY_BINARY=$PWD/bin/relay-bridge scripts/private api` and the analogous worker, after granting deploy/grants.sql through the owner. Verify readiness. Run `scripts/private migrate` once using the new build. This applies schema 6 and refreshes grants. A lock timeout calls for checking pg_stat_activity and rescheduling DDL. Never race migrations at startup. Confirm the older roles still drain and replay keys. Roll the worker and API forward. On application failure restore the bridge binary and leave schema 6 intact. Older V5 and earlier releases require a separate stopped upgrade. No down migration reconstructs deleted data.
+
+== Backup and recovery
+
+The operator's targets for the demo are one hour maximum loss and five minutes to usable service. Run a dump every 30 minutes, one at a time. Retain the last 48 successful archives on a separate encrypted, access-controlled volume mounted before isolation. Verify the mount and space independently. Generate a random 32-byte hex passphrase once in a separate private location and escrow it independently. Never overwrite the key to retry a failed job. For example, with the two protected locations already mounted run the following.
+
+[source,bash]
+----
+export RELAY_BACKUP_KEY=/mnt/secrets/relay-passphrase
+archive=/mnt/backups/relay-$(date -u +%Y%m%dT%H%M%SZ).gpg
+scripts/private backup "$archive"
+scripts/private check
+----
+
+The operator schedules and monitors these commands inside the namespace. Only a successful dump, decryption, full archive read and file sync advance last-backup. Verify access from the recovery host and periodically rehearse restore. The measured drill used separate directories on the same disk. It cannot demonstrate off-host protection. PostgreSQL roles, configuration, signing files, TLS keys, producer and receiver stores require independent recovery. Keep authoritative payment records and revocations outside Relay.
+
+. Stop publishers and both roles. Run `scripts/private fence` and check for zero runtime sessions in pg_stat_activity. Stop the primary cluster. If the machine is inaccessible, independently isolate its network and prevent restart before enabling a replacement. Never run two copies.
+. Keep the same isolated shell, set RELAY_HOME to a new empty location that does not yet exist and run `scripts/private init`. Start no roles or receiver. Run `scripts/private restore "$archive"`. Runtime users cannot log in. Restore accepts only an empty database and automatically quarantines credentials. On failure discard the failed replacement after diagnosis and use another fresh home. Never bypass the restoring marker.
+. Inspect `scripts/private operator reconcile`, `operator audit PROJECT` and `scripts/private sql -c 'SELECT project,idem_key,id FROM events ORDER BY created_at DESC LIMIT 20'`. Compare complete key and event sets to surviving publisher receipts and receiver effects. Check schema, payload bytes, current leases and missing attempts. Counters are derived. Keep reservations intact and let the worker reclaim expired generations as unknown. Stop for missing history or excess reservations.
+. Review URLs, versions, subscriptions, outstanding runs and changes since backup. Old publisher and signer IDs are revoked. Distribute fresh signing files to the receiver first. Use `scripts/private operator rotate PROJECT RECIPIENT ENDPOINT NEW_KEY`, then enable each reviewed endpoint and issue new publisher credentials. Update certificate trust. Start the fixture, run `scripts/private open`, then start the API and worker. Test readiness, rejection of old tokens and a matching replay. Confirm drain, take a fresh backup and resume publishers.
+. An event missing its acknowledgement may arrive again with the original ID. A missing acceptance may instead acquire a new ID. Preserve the original outbox receipt for investigation. Explicitly reconcile business intent before resubmitting its bytes and key. A backup never rolls back remote effects. See the link:../../benchmarks/v6-recovery.json[observed drill].
+
+== Detection and simulated incident
+
+Run `scripts/private check` every second while demonstrating the service. A nonzero exit requires inspection. The check uses deploy/alerts.sql, TLS API metrics, readiness and local backup markers. Signals are local snapshots and may miss brief failures or counter resets. A human or supervisor must collect exit statuses.
+
+[cols="1,2,2"]
+|===
+|Signal |Inspect using scripts/private sql or the indicated probe |Safe response and limit
+|database_unavailable, api_unavailable, acceptance_failed, scrape_failed |Check /livez, /readyz, grants, schema and `SELECT state,wait_event,count(*) FROM pg_stat_activity GROUP BY 1,2` |Restore access, retry uncertain POSTs with identical keys. An observed 503 alone cannot rule out commit.
+|worker_unavailable, ready_delay, no_grants |Check worker /readyz and `SELECT state,reason,min(due),count(*) FROM deliveries GROUP BY 1,2`. Check reservations and scheduler waits. |Restart a stopped worker. Two seconds overdue is above the normal idle poll range. Investigate blocked peers separately. Future retries are intentional.
+|lease_churn |Inspect `SELECT kind,late,reason,count(*) FROM observations WHERE at>now()-interval '1 minute' GROUP BY 1,2,3` |Three expiry or late facts warrant checking worker pauses and database latency. Preserve history. Expiry cannot prove a failed send.
+|disk_low, cleanup_lag |Check df, pg_wal size, oldest payload expiry and cleanup preview. |Below 1 GiB free or one hour overdue, throttle admissions, add space or run bounded cleanup. Never remove WAL files manually.
+|receiver_failures |Group exhausted runs by project, endpoint and reason over the last minute. |At five failures inspect signer, destination and HTTP history. Disable affected targets if appropriate. A tenant outage alone does not establish global failure.
+|backup_incomplete, backup_overdue |Check backup exit, started and last-backup timestamps, mount and key availability. |A started job may still be running. Investigate failure or age above an hour, run another verified backup and retest restore. Scheduling alone gives no recovery point.
+|===
+
+In the simulated incident a stopped worker left the second committed payment ready during migration. The API stayed ready. The check reported delay, no grants, worker unavailable and a separate missing first backup. After confirming one pending run, starting the bridge worker on schema 6 cleared it. Replaying both keys returned the original IDs. A verified backup and current worker brought the check back to success. With RELAY_LOCAL_TRACING=1 an isolated OTLP receiver on port 4318 can correlate the worker log's trace_id with the dispatch span and its link to the stored acceptance trace. The drill checks this link on the following payment. Use the delivery ID to check the durable outcome even if telemetry disappears.
+
+Candidate objectives at low healthy load are zero unexpected acceptance failures, ready age below two seconds and full accounting after recovery. Measure receiver outcomes separately. Short drills cannot establish an availability percentage.

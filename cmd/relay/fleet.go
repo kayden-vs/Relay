@@ -161,7 +161,7 @@ func (e *engine) claim(ctx context.Context) (j job, err error) {
 	res, err := tx.ExecContext(ctx, `WITH claimed AS (
  UPDATE deliveries SET state='leased',reason='',generation=$2,lease_until=clock_timestamp()+$3*interval '1 ms'
  WHERE id=$1 AND deadline>clock_timestamp() RETURNING id)
- INSERT INTO attempts(id,delivery,generation,key_id) SELECT $4,id,$2,$5 FROM claimed`, j.id, j.generation, e.p.LeaseMS, j.attempt, j.key)
+ INSERT INTO attempts(id,delivery,generation,key_id,eligible_at) SELECT $4,id,$2,$5,$6 FROM claimed`, j.id, j.generation, e.p.LeaseMS, j.attempt, j.key, j.due)
 	if err != nil {
 		return j, err
 	}

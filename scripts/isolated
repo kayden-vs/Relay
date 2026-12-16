@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Only bring up loopback in a fresh, unprivileged namespace.
+exec unshare --user --map-current-user --keep-caps --net sh -ec '
+  ip link set lo up
+  exec setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs "$@"
+' relay "$@"

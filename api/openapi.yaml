@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Relay
-  version: 0.5.0
+  version: 0.6.0
   description: >-
     API and worker expose private loopback probes and metrics. Only the API accepts events.
     The trusted operator can provision a project, recipient and endpoint, attach
@@ -15,10 +15,10 @@ paths:
         '200': {description: Process is answering}
   /readyz:
     get:
-      summary: Dependency and schema readiness, available on either role
+      summary: Dependency, permission and schema readiness, available on either role
       responses:
         '200': {description: Compatible database available}
-        '503': {description: Database or required schema unavailable}
+        '503': {description: Database, critical grants or schema unavailable}
   /v1/recipients/{recipientID}/endpoints/{endpointID}/events:
     parameters:
       - {name: recipientID, in: path, required: true, schema: {type: string, format: uuid}}

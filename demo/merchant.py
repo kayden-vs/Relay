@@ -63,8 +63,14 @@ class Merchant(BaseHTTPRequestHandler):
             db.execute("INSERT INTO receipts VALUES (%s,%s,%s,now())", (uuid4(), merchant, event))
             if mode not in ("5xx", "429", "4xx", "redirect"):
                 inserted = db.execute("""INSERT INTO effects VALUES (%s,%s,%s,%s,%s,now())
-                                      ON CONFLICT(merchant,event) DO NOTHING RETURNING event""",
+                                      ON CONFLICT DO NOTHING RETURNING event""",
                                       (merchant, event, payment, data["amount"], data["currency"])).fetchone()
+                if not inserted:
+                    match = db.execute("""SELECT payment,amount,currency FROM effects
+                                         WHERE merchant=%s AND (event=%s OR payment=%s)""",
+                                       (merchant, event, payment)).fetchall()
+                    if len(match) != 1 or match[0] != dict(payment=payment, amount=data["amount"], currency=data["currency"]):
+                        return self.empty(409)
         checkpoint("merchant_committed")
         if mode == "drop_once" and inserted:
             return
@@ -103,7 +109,8 @@ def main(cmd, *args):
         if cmd == "init":
             db.execute("""CREATE TABLE IF NOT EXISTS receipts(id uuid PRIMARY KEY,merchant uuid NOT NULL,event uuid NOT NULL,at timestamptz NOT NULL);
                           CREATE TABLE IF NOT EXISTS effects(merchant uuid NOT NULL,event uuid NOT NULL,payment uuid NOT NULL,
-                          amount bigint NOT NULL,currency text NOT NULL,first_seen timestamptz NOT NULL,PRIMARY KEY(merchant,event))""")
+                          amount bigint NOT NULL,currency text NOT NULL,first_seen timestamptz NOT NULL,PRIMARY KEY(merchant,event));
+                          CREATE UNIQUE INDEX IF NOT EXISTS captured_payment ON effects(merchant,payment)""")
         elif cmd == "export":
             merchant = UUID(os.environ["DEMO_MERCHANT"])
             if args[0] == "receipts":

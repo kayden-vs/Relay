@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# Dedicated local synthetic deployment. Keep the service and its clients in the same namespace.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+[[ $(ip -o link show) == "1: lo:"* && $(ip -o link show | wc -l) == 1 ]] || { echo 'use scripts/isolated bash first' >&2; exit 1; }
+home=${RELAY_HOME:-$PWD/.dev/private}
+binary=${RELAY_BINARY:-$PWD/bin/relay}
+export RELAY_DB_PORT=${RELAY_DB_PORT:-55432} RELAY_SIGNING_ROOT="$home/signing"
+export RELAY_FIXTURE_PEERS=127.0.0.1:18090 RELAY_HTTPS_PEERS="" RELAY_PROFILE='{}'
+unset OTEL_EXPORTER_OTLP_ENDPOINT OTEL_EXPORTER_OTLP_TRACES_ENDPOINT RELAY_LISTEN_ADDR
+if [[ ${RELAY_LOCAL_TRACING:-0} == 1 ]]; then
+  export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
+fi
+export PGHOST=127.0.0.1 PGPORT="$RELAY_DB_PORT" PGPASSFILE="$home/pgpass" PGDATABASE=relay PGCONNECT_TIMEOUT=3
+cluster=$home/cluster
+admin() { psql -Xqw -v ON_ERROR_STOP=1 -U admin -d postgres "$@"; }
+owner() { psql -Xqw -v ON_ERROR_STOP=1 -U relay_migrate "$@"; }
+start() { pg_ctl -D "$cluster" -l "$home/postgres.log" -o "-p $PGPORT -h 127.0.0.1 -k ''" -w start; }
+credential() {
+  export RELAY_DB_USER=relay_$1 RELAY_DB_PASSWORD_FILE="$home/$1"
+}
+crypt() {
+  gpg --batch --no-symkey-cache --pinentry-mode loopback --homedir "$home/gpg" \
+      --passphrase-file "${RELAY_BACKUP_KEY:?set path to separate decryption secret}" "$@"
+}
+command=${1:?expected init, start, migrate, open, api, worker, operator, backup, fence, restore, check, sql or stop}
+shift
+case "$command" in
+ init)
+   mkdir -p "$(dirname "$home")"
+   mkdir "$home" "$home/signing" "$home/gpg"
+   for role in admin migrate operator api worker; do
+     openssl rand -hex 32 > "$home/$role"
+     user=relay_$role
+     if [[ $role == admin ]]; then user=admin; fi
+     printf '127.0.0.1:%s:*:%s:%s\n' "$PGPORT" "$user" "$(<"$home/$role")" >> "$PGPASSFILE"
+   done
+   openssl req -x509 -newkey ed25519 -nodes -days 30 -subj /CN=relay.local \
+     -addext subjectAltName=IP:127.0.0.1 -keyout "$home/api.key" -out "$home/api.crt"
+   initdb -D "$cluster" -U admin -A scram-sha-256 --pwfile "$home/admin" >/dev/null
+   start
+   for role in migrate operator api worker; do
+     login=NOLOGIN
+     if [[ $role == migrate || $role == operator ]]; then login=LOGIN; fi
+     printf "CREATE ROLE relay_%s %s PASSWORD '%s'\n" "$role" "$login" "$(<"$home/$role")" | admin
+   done
+   admin -c 'CREATE DATABASE relay OWNER relay_migrate'
+   ;;
+ start) start ;;
+ stop) pg_ctl -D "$cluster" -m fast -w stop ;;
+ migrate)
+   credential migrate
+   "$binary" migrate
+   owner -1 -f deploy/grants.sql
+   ;;
+ open)
+   [[ ! -e $home/restoring ]] || { echo 'unfinished restore' >&2; exit 1; }
+   admin -c 'ALTER ROLE relay_api LOGIN; ALTER ROLE relay_worker LOGIN'
+   ;;
+ fence)
+   admin -c 'ALTER ROLE relay_api NOLOGIN; ALTER ROLE relay_worker NOLOGIN'
+   admin -c "SELECT pg_terminate_backend(pid,3000) FROM pg_stat_activity WHERE usename IN ('relay_api','relay_worker')"
+   ;;
+ api|worker|operator)
+   credential "$command"
+   if [[ $command == api ]]; then
+     export RELAY_TLS_CERT_FILE="$home/api.crt" RELAY_TLS_KEY_FILE="$home/api.key"
+   fi
+   unset PGPASSFILE RELAY_BACKUP_KEY
+   ulimit -n 256
+   export GOMEMLIMIT=128MiB GOMAXPROCS=2
+   exec "$binary" "$command" "$@"
+   ;;
+ sql) owner "$@" ;;
+ check)
+   alarms=$(owner -At -f deploy/alerts.sql) || { echo database_unavailable; exit 1; }
+   if ! curl -fsS --noproxy '*' --max-time 3 --cacert "$home/api.crt" https://127.0.0.1:8080/readyz >/dev/null; then
+     alarms+=" api_unavailable"
+   fi
+   if ! curl -fsS --noproxy '*' --max-time 3 http://127.0.0.1:8081/readyz >/dev/null; then
+     alarms+=" worker_unavailable"
+   fi
+   if metrics=$(curl -fsS --noproxy '*' --max-time 3 --cacert "$home/api.crt" https://127.0.0.1:8080/metrics); then
+     failures=$(awk '/^relay_acceptance_seconds_count\{status="503"\}/ {n=$2} END {print n+0}' <<<"$metrics")
+     last=0
+     if [[ -e $home/previous-failures ]]; then last=$(<"$home/previous-failures"); fi
+     if (( failures > last )); then alarms+=" acceptance_failed"; fi
+     echo "$failures" > "$home/previous-failures"
+   else
+     alarms+=" scrape_failed"
+   fi
+   if (( $(df -Pk "$cluster" | awk 'END {print $4}') < 1048576 )); then alarms+=" disk_low"; fi
+   if [[ -e $home/started ]]; then alarms+=" backup_incomplete"; fi
+   if [[ ! -f "$home/last-backup" || $(find "$home/last-backup" -mmin +60) ]]; then
+     alarms+=" backup_overdue"
+   fi
+   if [[ -n "$alarms" ]]; then echo "$alarms"; exit 1; fi
+   ;;
+ backup)
+   dest=${1:?supply a new backup path}
+   date -u +%FT%T.%NZ > "$home/started"
+   tmp=$(mktemp "$dest.XXXXXX")
+   trap 'rm -f "$tmp"' EXIT
+   pg_dump -w -U relay_migrate -Fc --no-acl --lock-wait-timeout=3s | crypt --symmetric --cipher-algo AES256 > "$tmp"
+   crypt --decrypt "$tmp" | pg_restore --file=/dev/null
+   sync -f "$tmp"
+   ln "$tmp" "$dest"
+   sync -f "$dest"
+   mv "$home/started" "$home/last-backup"
+   echo "verified dump from $(cat "$home/last-backup") finished $(date -u +%FT%T.%NZ)"
+   ;;
+ restore)
+   [[ $(admin -Atc "SELECT count(*) FROM pg_roles WHERE rolname IN ('relay_api','relay_worker') AND rolcanlogin") == 0 ]]
+   [[ $(owner -Atc "SELECT count(*) FROM pg_tables WHERE schemaname='public'") == 0 ]]
+   touch "$home/restoring"
+   crypt --decrypt "${1:?supply encrypted dump}" | pg_restore -w -U relay_migrate -d relay -1 --no-owner --no-acl
+   owner -1 -f deploy/quarantine.sql -f deploy/grants.sql
+   rm "$home/restoring"
+   ;;
+ *) echo 'unknown operation' >&2; exit 2 ;;
+esac

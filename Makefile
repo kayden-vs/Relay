@@ -21,3 +21,8 @@ lab:
 	go test -c -o bin/relay-tests ./cmd/relay
 	go build -tags failurelab -o bin/relay-lab ./cmd/relay
 	$(DEMO_PYTHON) tests/scenarios/lab.py
+
+.PHONY: recovery
+recovery: build
+	scripts/build-bridge
+	scripts/isolated $(DEMO_PYTHON) tests/scenarios/recovery.py

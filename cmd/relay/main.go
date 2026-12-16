@@ -146,7 +146,7 @@ func run(ctx context.Context, role string, log *slog.Logger) error {
 }
 
 func compatible(ctx context.Context, db *sql.DB) bool {
-	const query = `SELECT version_id IN (5,6) AND is_applied AND to_regclass('public.deliveries') IS NOT NULL
+	const query = `SELECT version_id = 6 AND is_applied AND to_regclass('public.deliveries') IS NOT NULL
 		FROM public.goose_db_version ORDER BY id DESC LIMIT 1`
 	var ok bool
 	return db.QueryRowContext(ctx, query).Scan(&ok) == nil && ok

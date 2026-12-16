@@ -1,0 +1,36 @@
+{
+  "sigterm_ms": [
+    3,
+    3,
+    7,
+    7,
+    3,
+    3,
+    3,
+    3
+  ],
+  "migration_ms": 41,
+  "incident": [
+    "ready_delay",
+    "no_grants",
+    "worker_unavailable",
+    "backup_overdue"
+  ],
+  "backup": "verified dump from 2026-12-16T09:30:57.379984457Z finished 2026-12-16T09:30:57.820986053Z",
+  "dispatch_link": true,
+  "recovery_point_age_s": 4.32,
+  "restored": {
+    "events": 3,
+    "payload_bytes": 843,
+    "outstanding": 1,
+    "reservations": 1,
+    "missing_attempts": 0,
+    "over_limit_groups": 0
+  },
+  "service_restore_s": 1.3,
+  "restore_through_drain_s": 25.68,
+  "receipts": 7,
+  "event_ids": 5,
+  "effects": 4,
+  "stale_reclaimed": 1
+}
