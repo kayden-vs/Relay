@@ -1,0 +1,112 @@
+= Relay performance study
+
+== Results on 16 December 2026
+
+Each pair below gives run 1 then run 2. The fixed four-slot, one-process configuration met the declared 18-second steady criterion at *30 arrivals/s*. The next test point, 80/s, admitted all work but missed the delivery criterion twice. No test locates the exact transition between them. Do not size a production service from this grid.
+
+[cols="1,1,1,1,1,1,1",options="header"]
+|===
+|Offered/s |Accepted |HTTP 429 |Unfinished at cutoff |POST p95 ms |First allocation p95 ms |Completed ack p95 ms
+|30 |540 / 540 |0 / 0 |1 / 0 |3.94 / 4.14 |20.85 / 20.38 |29.48 / 29.38
+|80 |1440 / 1440 |0 / 0 |75 / 73 |4.17 / 4.23 |926 / 894 |936 / 903
+|160 |2794 / 2034 |86 / 846 |238 / 240 |4.73 / 4.38 |1652 / 2899 |1660 / 2907
+|===
+
+At 80/s outstanding work grew from 7 / 12 at halfway to 75 / 73. At 160/s the project hit its 240-unit limit in both runs. Admission and dispatch rates varied substantially on this shared host. The completed percentiles include work that finished during drain. Counting only the fast POST responses would hide both queueing and refusals.
+
+* In the step test the 20/s phase ended empty. At 100/s it ended with 74 / 67 outstanding. The final 260/s step refused 429 / 507 of its 1,040 planned arrivals. At cutoff 221 / 240 deliveries were unfinished, with oldest ready work 1,240 / 2,321 ms overdue. Phase request totals include in-transit calls that may commit just after a snapshot.
+* The burst peaked at 182 / 185 outstanding. Both runs returned to four or fewer 2.25 seconds after the step down while fresh 20/s traffic continued. All 660 deliveries finished by cutoff in each run.
+* During the two-second outage, the 280 events generated 154 / 143 extra HTTP receipts. In both repetitions the queue returned to four or fewer 1.5 seconds after recovery. Each projection applied its effect once. Receiver failure and Relay admission failure have different denominators.
+* After a kill under load, each run recovered three expired generations with three extra receipts and 245 effects for 245 keys. The 3.5-second lease held all three project slots until reclamation. Completed acknowledgement p95 was 3,376 / 3,364 ms. Other projects would have separate budgets.
+* With the same four slots split between *two workers*, 80/s passed the same short-window criterion both times. Only one of 1,440 was unfinished at each cutoff. Completed p95 fell to 17.5 / 18.3 ms, and mean claim time to 2.94 / 3.32 ms from 38.83 / 43.40 ms. Lock waits appeared in 10 of 521 and 15 of 521 session samples, against 150 of 523 and 167 of 533 with one process. Two pools can hold eight connections versus four. This experiment changes pool headroom as well as process count. It does not establish linear scaling or a two-worker ceiling.
+
+=== Payloads, history and fan-out
+
+For 95 small inputs, 98 with 4 KiB padding and 87 with 60 KiB, POST medians in milliseconds were 3.40 / 3.31, 3.42 / 3.37 and 4.03 / 3.94 respectively. The mixed cohort grew the database by 925,696 / 966,656 bytes. Repeated characters compress well. Retained quota counts encoded bytes before compression.
+
+With 6,000 older terminal rows, POST p95 was 7.45 / 8.35 ms versus 3.94 / 4.14 ms for the fresh low-rate case. Mean claim time was 23.29 / 24.19 ms versus 23.15 / 23.14 ms. Eight maintenance passes per run alongside submissions removed 256 payloads, 800 attempts and 18 / 22 complete event families. This measures history plus cleanup and a shorter run together. pg_stat_user_tables counts in maintenance are asynchronous estimates. The fixture row count comes from the seed SQL.
+
+Fifteen submissions per case created 15, 75 and 300 independent obligations. POST medians were 3.75 / 4.10, 4.05 / 4.18 and 4.76 / 4.93 ms for one, five and twenty targets. Completed per-delivery acknowledgement p95 grew from 31.68 / 27.05 to 80.83 / 88.08 to 262.39 / 261.40 ms. A modest change to admission time can multiply worker demand. With 15 POSTs, nearest-rank p95 is just the maximum.
+
+=== Isolation at fixed slot count
+
+Each row offers 550 arrivals over five seconds, 110 of them healthy. First p95 measures acceptance to first allocation for the healthy group. Throughput includes the slow group and drain. See the per-run records for oldest ready age, utilization, rejections, resource use and the complete latency cohorts.
+
+[cols="1,1,1,1,1,1",options="header"]
+|===
+|Noisy group |Scheduler |Healthy accepted |Healthy first p95 ms |All HTTP 429 |All ack/s
+|merchant |pool |110 / 110 |1729.56 / 1732.43 |63 / 60 |69.51 / 72.57
+|merchant |capped |110 / 110 |85.96 / 49.23 |203 / 201 |38.52 / 37.72
+|merchant |fair |110 / 110 |26.02 / 20.53 |225 / 211 |35.13 / 37.64
+|publisher |pool |110 / 110 |2719.6 / 2676.59 |0 / 0 |68.7 / 68.69
+|publisher |capped |110 / 110 |29.58 / 22.43 |0 / 0 |54.93 / 53.64
+|publisher |fair |110 / 110 |19.57 / 26.78 |0 / 1 |52.37 / 52.27
+|===
+
+Both coordinated schedulers consistently reduced healthy delay compared with the bounded pool. Rotation also beat caps alone twice under merchant noise. Under publisher noise the better of those two changed across repetitions. For the merchant case, fair claims averaged 17.58 / 14.19 ms including empty polls versus 4.58 / 4.38 ms for the pool. Mean reserved slots fell to 1.55 / 1.68 from 3.21 / 3.50. The slow group can no longer borrow the full fleet, and the serialized grant has a cost. All healthy submissions succeeded, but the slow recipient saw more quota refusals. Oldest ready work under publisher noise reached 5.13 / 5.37 seconds with rotation. Fair opportunity is compatible with substantial tail latency.
+
+=== Accounting and resource footprint
+
+Across all 38 synthetic runs, the generator attempted all 25,740 arrivals. There were 22,908 unique acceptances, 2,832 quota refusals, zero publisher repeats and no unresolved or ambiguous POST outcomes. Fan-out created 23,598 obligations. All were acknowledged after drain. No exhausted, cancelled, blocked, scheduled, ready or leased runs remained. The receiver recorded 23,901 receipts, 303 extra receipts and 23,598 distinct effects. The failure lab separately exercises uncertain acceptance and terminal rejection.
+
+The largest per-run p95 generator lag was 0.74 ms and p95 receiver database write time was at most 1.63 ms. Neither indicates a saturated client at these rates. Across cases, sampled combined Go RSS peaks ranged from 46.8 to 76.5 MiB and per-process goroutine peaks reached 21. Sampled backend RSS sums reached 274.9 MiB including shared mappings. The largest single-run Relay database growth was 6,701,056 bytes. The maximum observed cluster WAL delta was 17,011,376 bytes. These are measurements on existing hardware with no provider bill. Allocate additional headroom for the OS, disk maintenance, telemetry, longer retention, backups and operator access.
+
+=== Inspect a slow grant
+
+We saw eligible wait rise while receiver writes stayed short and PostgreSQL reported lock waits. To inspect the claim path separately, run the commands below. A test-only process locks the scheduler, executes EXPLAIN ANALYZE with buffers on the real candidate query and rolls back. It then drains 240 preloaded signed submissions with 6,000 historical rows and four slots. The test records CPU, heap, mutex and block profiles locally. It exposes no profiling endpoint. These instrumented samples include startup and shutdown. They are excluded from the arrival study.
+
+[source,bash]
+----
+make profile DEMO_PYTHON=.dev/demo-env/bin/python PROFILE_OUTPUT=.dev/inspect
+cat .dev/inspect/plan.txt
+for name in cpu mem mutex block; do
+  go tool pprof -top -nodecount=10 bin/relay-tests .dev/inspect/"$name"
+done
+----
+
+The link:v7-profile.txt[recorded plan and profile summaries] show an indexed due scan followed by 240 payload index searches and sorting before granting one lease. Planning took 15.683 ms on the diagnostic connection and execution took 2.749 ms with 2,902 shared buffer hits. The plan uses a fresh connection. Cached execution costs can differ. The Go CPU sample attributed 270 of 550 ms to Syscall6. The mutex profile recorded 5.54 ms total delay. Most block samples were channel and select waits across goroutines, which overlap in wall time. The allocation profile even includes 1,184 KiB for starting the profiler. Inspect live heap separately with `go tool pprof -top -inuse_space bin/relay-tests .dev/inspect/mem`.
+
+Taken together, the first-allocation times, lock samples and query work point to contention around database grants and the amount of work per grant. The evidence cannot assign the whole slowdown to one SQL node or Go function. No new index or scheduling algorithm was retained. Test a narrower candidate query or bounded batching against the same noisy, expiry and maintenance cases before changing the serialization boundary.
+
+== Reproduce and audit
+
+Read link:protocol.adoc[the pre-run protocol]. The primary evidence is link:v7-local.jsonl[one compact record for every run]. Use a complete checkout and the native README prerequisites. Run from the repository root. Keep the system otherwise idle and use a new output directory each time.
+
+[source,bash]
+----
+python3 benchmarks/report.py
+make study DEMO_PYTHON=.dev/demo-env/bin/python STUDY_OUTPUT=.dev/repeat
+python3 benchmarks/report.py .dev/repeat/results.jsonl
+----
+
+For a focused rerun add `STUDY_ARGS='--repeat 1 merchant_pool merchant_capped merchant_fair'`. The report checker requires the full set of 38 rows. It checks the denominators, response and phase totals, terminal states, incomplete cohorts, effects, crash and retention controls. The study itself performs the independent identity checks before emitting each row. Treat any assertion failure, missing row or interrupted run as an incomplete study. Run Python with assertions enabled.
+
+The local output includes a durable source.jsonl for every case with exact synthetic POST bodies, selectors, project and recipient IDs and planned offsets. The generator reads that file back before sending. The corresponding outcomes.jsonl and quarter-second queue.json series allow inspection after teardown. The committed file contains the compact results. Provisioned IDs, keys and network ports are fresh on each run. Seed 716 controls payment identities and padding. Ordering between processes, delay jitter and database plans are live. No customer traffic or secrets are in the report.
+
+== Environment and method
+
+* One WSL2 Linux x86-64 guest on a Ryzen 5 6600H, 12 visible logical CPUs, 9.7 GiB RAM and an ext4 virtual disk. OS scheduling and underlying host storage are uncontrolled. Native PostgreSQL 18.7, generator, receiver, API and workers share this machine. Source and build are identified by commit in each record. See go.mod and go.sum there for exact module versions.
+* One fresh PostgreSQL cluster per run with fsync, full_page_writes, synchronous_commit and autovacuum enabled. 100 allowed connections, 128 MiB shared buffers, 4 MiB work_mem, five-minute checkpoint timeout. Each Go process has at most four database connections. The driver, independent receiver and cleanup also use connections. Schema 6. The maintenance case seeds its own dormant project. Active projects alone are included in the workload totals.
+* A non-race failurelab build enables selection of the three schedulers. No stop checkpoint or profiler is enabled in the rates study. Loopback HTTP in a private network namespace uses normal publisher authentication, signed bodies, fresh connections, a pinned fixture address and no redirects. The private TLS deployment is exercised separately in V6. No internet latency is represented.
+* Each case starts with fresh processes after readiness. No requests are discarded as warmup. For each planned arrival a thread slot must be free and the HTTP operation must begin within 100 ms. Each planned key has one scheduled submission. There is no retry of refusals by the generator. HTTP 429 is an admission refusal. A receiver's 503 instead creates a retry within Relay. Any network or 5xx submission uncertainty is recorded even if a read-only key lookup can identify a later commit.
+* One API and one worker with four slots, or two workers of two slots each. All overrides are in profile. Default settings follow cmd/relay/profile.go. The coordinated modes limit simultaneous project, recipient and endpoint reservations to 3, 2 and 1. Outstanding limits are 240 per project, 100 per recipient and 320 total. The bounded due-order pool can use all four slots. Capped adds serialized grants with those caps. Fair also rotates between eligible projects, recipients and traffic classes. All three share the same durable admission and retry model.
+* Unless specified otherwise, one project rotates through four recipients with one endpoint each. Merchant noise directs 80% to one slow recipient with two endpoints and 10% to each of two healthy peers. Publisher noise splits 80% across three slow recipients with two endpoints each under one project. The remaining 20% goes to one healthy recipient of a second project. Fan-out instead uses one project and one recipient with 1, 5 or 20 independent subscribed projections.
+* The threaded synthetic receiver verifies every signed body against its manifest. It adds 4 ms for healthy destinations and 60 ms for slow ones. A mutex and one persistent PostgreSQL connection serialize its independent receipt and unique projection effect writes. This simpler model differs from the full payment lab. Receiver write timing includes that mutex. A saturated receiver or shared host would change the result. The outage returns 503 for all requests reaching the handler in the first two seconds. The crash run kills the worker after a receiver commit, with responses held until the kill, then starts a replacement.
+* Mixed input adds 0, 4,096 or 61,440 repeated ASCII bytes. These are highly compressible. The history case inserts 6,000 terminal rows with payloads, attempts and observations, vacuums and analyzes, then runs one bounded operator cleanup per second. It models data volume and deletion work. It cannot stand in for weeks of traffic, bloat or maintenance cycles.
+
+== How to read a record
+
+[cols="1,3"]
+|===
+|Fields |Interpretation
+|planned, attempted, dropped, responses, accepted, repeats, ambiguous, unresolved |Planned arrival and submission counts, HTTP status totals, unique accepted identities, matching replays, uncertain responses and those still unresolved. Each phase's submission codes use planned offsets, even if responses arrive later.
+|phases, final, obligations |Cumulative database snapshots at each arrival cutoff and after drain. Obligations count delivered targets including unfinished runs. A request still in transit may be missing at cutoff. Sum ready, scheduled, blocked and leased to recover incomplete. Final snapshots follow at most 45 seconds of extra drain. Compare all states and the independent receipt and effect counts.
+|ack_per_s, duration_s, elapsed_s |Acknowledged deliveries divided by wall time including drain and observation overhead. Duration is the offered window. A higher number can coincide with rejection or a growing queue.
+|peak_ready_age_ms, peak_outstanding, mean_leased |Quarter-second samples across arrivals and drain. Age starts at due, unlike the operational age-since-acceptance gauge. Peaks are sampled lower bounds. Mean leased is a reservation count. A stale physical request can outlive the lease.
+|generator_lag_ms, acceptance_ms, padding |Generator start lag for admitted thread tasks, and client elapsed milliseconds for HTTP 202 responses overall and by padding size. Percentiles use nearest rank with n for each cohort. input_bytes measures serialized POST size.
+|timings_ms |PostgreSQL timestamps. First measures event creation to first allocation. Healthy excludes slow groups. Eligible measures saved due to allocation on every generation. Attempt measures allocation to recorded result, excluding missing observations. Completed ack measures event creation to authoritative terminal timestamp for acknowledged deliveries only. These exclude commit flush time. Compare incomplete counts alongside these percentiles. Do not average percentiles.
+|receipts, duplicate_receipts, effects |All verified receipts, extra receipts per event and projection including failed HTTP responses, and unique committed projection effects. The verifier joins the complete authenticated event and delivery lists to the manifest and independent receiver tables.
+|resources |Quarter-second Linux process CPU deltas and peak resident memory. Go processes are summed, harness includes generator and HTTP server. Database samples cover visible Relay and merchant sessions, miss short-lived backends and can double-count shared pages. Wait samples count session observations, not wait durations. Database size delta includes maintenance. WAL bytes cover the whole cluster. One-second scrapes include a goroutine peak per process. Mean claim time includes empty polls and grant waits. Pool waits and claim metrics cover surviving workers after a crash.
+|===
+
+Instrumentation shares the test host. Results include sampling and scrapes. None of these local observations establish a production availability percentage, a network SLA or long-term retention capacity.

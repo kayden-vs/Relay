@@ -1,0 +1,181 @@
+Limit  (cost=44.54..44.55 rows=1 width=1262) (actual rows=1.00 loops=1)
+  Buffers: shared hit=2902
+  CTE active
+    ->  Index Scan using deliveries_lease on deliveries  (cost=0.12..8.14 rows=1 width=77) (actual rows=0.00 loops=1)
+          Index Searches: 1
+          Buffers: shared hit=1
+  InitPlan 2
+    ->  Aggregate  (cost=0.02..0.03 rows=1 width=8) (never executed)
+          ->  CTE Scan on active  (cost=0.00..0.02 rows=1 width=0) (never executed)
+                Filter: (origin = 'recovery'::text)
+                Storage: Memory  Maximum Storage: 17kB
+  ->  LockRows  (cost=36.36..36.38 rows=1 width=1262) (actual rows=1.00 loops=1)
+        Buffers: shared hit=2902
+        ->  Sort  (cost=36.36..36.37 rows=1 width=1262) (actual rows=1.00 loops=1)
+              Sort Key: p.last_grant, e.project, r.last_grant, e.recipient, (CASE WHEN (d.origin = 'recovery'::text) THEN ((7 - r.next_class) % 4) WHEN (d.generation > 0) THEN ((6 - r.next_class) % 4) WHEN (r.next_class < 2) THEN 0 ELSE (4 - r.next_class) END), d.due, d.id
+              Sort Method: quicksort  Memory: 161kB
+              Buffers: shared hit=2901
+              ->  Nested Loop  (cost=1.23..36.35 rows=1 width=1262) (actual rows=240.00 loops=1)
+                    Buffers: shared hit=2889
+                    ->  Nested Loop  (cost=1.10..36.16 rows=1 width=1276) (actual rows=240.00 loops=1)
+                          Buffers: shared hit=2409
+                          ->  Nested Loop  (cost=0.97..36.00 rows=1 width=1258) (actual rows=240.00 loops=1)
+                                Join Filter: (ep.id = d.endpoint)
+                                Buffers: shared hit=1929
+                                ->  Nested Loop  (cost=0.84..35.82 rows=1 width=1236) (actual rows=240.00 loops=1)
+                                      Join Filter: ((e.id = d.event) AND (e.project = v.project) AND (e.recipient = v.recipient) AND (NOT (ANY ((e.project = (hashed SubPlan 5).col1) AND (e.recipient = (hashed SubPlan 5).col2) AND (d.endpoint = (hashed SubPlan 5).col3)))))
+                                      Buffers: shared hit=1449
+                                      ->  Nested Loop  (cost=0.43..35.23 rows=1 width=1205) (actual rows=240.00 loops=1)
+                                            Buffers: shared hit=728
+                                            ->  Nested Loop  (cost=0.15..26.93 rows=1 width=188) (actual rows=240.00 loops=1)
+                                                  Join Filter: ((d.endpoint = v.endpoint) AND (v.id = d.version))
+                                                  Rows Removed by Join Filter: 1200
+                                                  Buffers: shared hit=8
+                                                  ->  Seq Scan on endpoint_versions v  (cost=0.00..1.06 rows=6 width=97) (actual rows=6.00 loops=1)
+                                                        Buffers: shared hit=1
+                                                  ->  Materialize  (cost=0.15..25.56 rows=3 width=123) (actual rows=240.00 loops=6)
+                                                        Storage: Memory  Maximum Storage: 50kB
+                                                        Buffers: shared hit=7
+                                                        ->  Index Scan using deliveries_due on deliveries d  (cost=0.15..25.55 rows=3 width=123) (actual rows=240.00 loops=1)
+                                                              Index Cond: (due <= statement_timestamp())
+                                                              Filter: ((state = ANY ('{pending,blocked}'::text[])) AND (generation < budget) AND (reason <> 'egress_denied'::text) AND (deadline > statement_timestamp()) AND ((origin = 'original'::text) OR ((InitPlan 2).col1 < '1'::bigint)))
+                                                              Index Searches: 1
+                                                              Buffers: shared hit=7
+                                            ->  Index Scan using payloads_pkey on payloads b  (cost=0.28..8.30 rows=1 width=1017) (actual rows=1.00 loops=240)
+                                                  Index Cond: (event = d.event)
+                                                  Index Searches: 240
+                                                  Buffers: shared hit=720
+                                      ->  Index Scan using events_pkey on events e  (cost=0.36..0.52 rows=1 width=63) (actual rows=1.00 loops=240)
+                                            Index Cond: (id = b.event)
+                                            Filter: ((NOT (ANY (project = (hashed SubPlan 3).col1))) AND (NOT (ANY ((project = (hashed SubPlan 4).col1) AND (recipient = (hashed SubPlan 4).col2)))))
+                                            Index Searches: 240
+                                            Buffers: shared hit=721
+                                            SubPlan 3
+                                              ->  HashAggregate  (cost=0.02..0.04 rows=1 width=16) (actual rows=0.00 loops=1)
+                                                    Group Key: active_1.project
+                                                    Filter: (count(*) >= '3'::bigint)
+                                                    Batches: 1  Memory Usage: 32kB
+                                                    Buffers: shared hit=1
+                                                    ->  CTE Scan on active active_1  (cost=0.00..0.02 rows=1 width=16) (actual rows=0.00 loops=1)
+                                                          Storage: Memory  Maximum Storage: 17kB
+                                                          Buffers: shared hit=1
+                                            SubPlan 4
+                                              ->  HashAggregate  (cost=0.03..0.04 rows=1 width=32) (actual rows=0.00 loops=1)
+                                                    Group Key: active_2.project, active_2.recipient
+                                                    Filter: (count(*) >= '2'::bigint)
+                                                    Batches: 1  Memory Usage: 32kB
+                                                    ->  CTE Scan on active active_2  (cost=0.00..0.02 rows=1 width=32) (actual rows=0.00 loops=1)
+                                                          Storage: Memory  Maximum Storage: 17kB
+                                      SubPlan 5
+                                        ->  HashAggregate  (cost=0.03..0.04 rows=1 width=48) (actual rows=0.00 loops=1)
+                                              Group Key: active_3.project, active_3.recipient, active_3.endpoint
+                                              Filter: (count(*) >= '1'::bigint)
+                                              Batches: 1  Memory Usage: 32kB
+                                              ->  CTE Scan on active active_3  (cost=0.00..0.02 rows=1 width=48) (actual rows=0.00 loops=1)
+                                                    Storage: Memory  Maximum Storage: 17kB
+                                ->  Index Scan using endpoints_pkey on endpoints ep  (cost=0.13..0.16 rows=1 width=70) (actual rows=1.00 loops=240)
+                                      Index Cond: ((project = e.project) AND (recipient = e.recipient))
+                                      Filter: (enabled AND (signing_key IS NOT NULL))
+                                      Index Searches: 240
+                                      Buffers: shared hit=480
+                          ->  Index Scan using recipients_pkey on recipients r  (cost=0.13..0.16 rows=1 width=50) (actual rows=1.00 loops=240)
+                                Index Cond: ((project = e.project) AND (id = e.recipient))
+                                Index Searches: 240
+                                Buffers: shared hit=480
+                    ->  Index Scan using projects_pkey on projects p  (cost=0.13..0.15 rows=1 width=30) (actual rows=1.00 loops=240)
+                          Index Cond: (id = e.project)
+                          Index Searches: 240
+                          Buffers: shared hit=480
+Planning:
+  Buffers: shared hit=738
+Planning Time: 15.683 ms
+Execution Time: 2.749 ms
+PASS
+File: relay-tests
+Build ID: e63caf3dd5c144873672a4eed4a3dc2586d5fe28
+Type: cpu
+Time: 2026-12-16 15:16:20 IST
+Duration: 1.36s, Total samples = 550ms (40.57%)
+Showing nodes accounting for 430ms, 78.18% of 550ms total
+Showing top 10 nodes out of 233
+      flat  flat%   sum%        cum   cum%
+     270ms 49.09% 49.09%      270ms 49.09%  internal/runtime/syscall/linux.Syscall6
+      70ms 12.73% 61.82%       70ms 12.73%  runtime.futex
+      20ms  3.64% 65.45%       20ms  3.64%  runtime.lock2
+      10ms  1.82% 67.27%       10ms  1.82%  context.parentCancelCtx
+      10ms  1.82% 69.09%       10ms  1.82%  database/sql.(*driverConn).validateConnection
+      10ms  1.82% 70.91%       10ms  1.82%  github.com/jackc/pgx/v5.(*ExtendedQueryBuilder).reset
+      10ms  1.82% 72.73%       20ms  3.64%  github.com/jackc/pgx/v5/pgconn.(*ResultReader).readUntilRowDescription
+      10ms  1.82% 74.55%       10ms  1.82%  internal/runtime/maps.h1
+      10ms  1.82% 76.36%      190ms 34.55%  net.(*conn).Write
+      10ms  1.82% 78.18%       10ms  1.82%  runtime.(*pageCache).alloc
+File: relay-tests
+Build ID: e63caf3dd5c144873672a4eed4a3dc2586d5fe28
+Type: alloc_space
+Time: 2026-12-16 15:16:21 IST
+Showing nodes accounting for 9162.05kB, 59.85% of 15307.44kB total
+Showing top 10 nodes out of 159
+      flat  flat%   sum%        cum   cum%
+ 1538.05kB 10.05% 10.05%  1538.05kB 10.05%  runtime.mallocgc
+ 1184.27kB  7.74% 17.78%  1184.27kB  7.74%  runtime/pprof.StartCPUProfile
+ 1050.86kB  6.87% 24.65%  1050.86kB  6.87%  github.com/jackc/pgx/v5/internal/stmtcache.NewLRUCache
+    1028kB  6.72% 31.37%     1028kB  6.72%  bufio.NewWriterSize
+ 1024.18kB  6.69% 38.06%  2048.26kB 13.38%  github.com/standard-webhooks/standard-webhooks/libraries/go.(*Webhook).sign
+ 1024.08kB  6.69% 44.75%  1024.08kB  6.69%  crypto/internal/fips140/hmac.New[go.shape.interface { BlockSize int; Reset; Size int; Sum []uint8; Write  }]
+  688.56kB  4.50% 49.24%   688.56kB  4.50%  compress/flate.(*fastGen).addBlock
+  583.01kB  3.81% 53.05%   583.01kB  3.81%  compress/flate.newFastEnc
+  528.17kB  3.45% 56.50%   528.17kB  3.45%  net/http.init.func2
+  512.88kB  3.35% 59.85%   512.88kB  3.35%  sync.(*Pool).pinSlow
+File: relay-tests
+Build ID: e63caf3dd5c144873672a4eed4a3dc2586d5fe28
+Type: inuse_space
+Time: 2026-12-16 15:16:21 IST
+Showing nodes accounting for 2063.48kB, 100% of 2063.48kB total
+Showing top 10 nodes out of 28
+      flat  flat%   sum%        cum   cum%
+ 1538.05kB 74.54% 74.54%  1538.05kB 74.54%  runtime.mallocgc
+  525.43kB 25.46%   100%   525.43kB 25.46%  github.com/jackc/pgx/v5/internal/stmtcache.NewLRUCache (inline)
+         0     0%   100%   525.43kB 25.46%  database/sql.(*DB).BeginTx
+         0     0%   100%   525.43kB 25.46%  database/sql.(*DB).BeginTx.func1
+         0     0%   100%   525.43kB 25.46%  database/sql.(*DB).begin
+         0     0%   100%   525.43kB 25.46%  database/sql.(*DB).conn
+         0     0%   100%   525.43kB 25.46%  database/sql.(*DB).retry
+         0     0%   100%   525.43kB 25.46%  github.com/jackc/pgx/v5.ConnectConfig
+         0     0%   100%   525.43kB 25.46%  github.com/jackc/pgx/v5.connect
+         0     0%   100%   525.43kB 25.46%  github.com/jackc/pgx/v5/stdlib.connector.Connect
+File: relay-tests
+Build ID: e63caf3dd5c144873672a4eed4a3dc2586d5fe28
+Type: delay
+Time: 2026-12-16 15:16:21 IST
+Showing nodes accounting for 5.50ms, 99.28% of 5.54ms total
+Dropped 52 nodes (cum <= 0.03ms)
+Showing top 10 nodes out of 114
+      flat  flat%   sum%        cum   cum%
+    5.50ms 99.28% 99.28%     5.50ms 99.28%  runtime.unlock (inline)
+         0     0% 99.28%     0.03ms  0.61%  crypto/internal/fips140/hmac.(*HMAC).Sum
+         0     0% 99.28%     0.03ms  0.61%  crypto/internal/fips140/pbkdf2.Key[go.shape.interface { BlockSize int; Reset; Size int; Sum []uint8; Write  }]
+         0     0% 99.28%     0.03ms  0.61%  crypto/pbkdf2.Key[go.shape.interface { BlockSize int; Reset; Size int; Sum []uint8; Write  }]
+         0     0% 99.28%     0.03ms  0.62%  database/sql.(*DB).BeginTx
+         0     0% 99.28%     0.03ms  0.62%  database/sql.(*DB).BeginTx.func1
+         0     0% 99.28%     0.04ms  0.77%  database/sql.(*DB).QueryContext
+         0     0% 99.28%     0.04ms  0.77%  database/sql.(*DB).QueryContext.func1
+         0     0% 99.28%     0.04ms  0.77%  database/sql.(*DB).QueryRowContext
+         0     0% 99.28%     0.03ms  0.62%  database/sql.(*DB).begin
+File: relay-tests
+Build ID: e63caf3dd5c144873672a4eed4a3dc2586d5fe28
+Type: delay
+Time: 2026-12-16 15:16:21 IST
+Showing nodes accounting for 14.24s, 100% of 14.24s total
+Dropped 76 nodes (cum <= 0.07s)
+Showing top 10 nodes out of 34
+      flat  flat%   sum%        cum   cum%
+        8s 56.22% 56.22%         8s 56.22%  runtime.selectgo
+     4.91s 34.49% 90.70%      4.91s 34.49%  runtime.chanrecv1
+     1.32s  9.30%   100%      1.32s  9.30%  sync.(*WaitGroup).Wait
+         0     0%   100%      3.55s 24.95%  database/sql.(*DB).beginDC.gowrap1
+         0     0%   100%      1.35s  9.51%  database/sql.(*DB).connectionOpener
+         0     0%   100%      3.55s 24.95%  database/sql.(*Tx).awaitDone
+         0     0%   100%      1.35s  9.51%  database/sql.OpenDB.gowrap1
+         0     0%   100%      1.33s  9.32%  github.com/kayden-vs/Relay/cmd/relay.(*engine).dispatch
+         0     0%   100%      1.33s  9.32%  github.com/kayden-vs/Relay/cmd/relay.(*engine).send
+         0     0%   100%      1.32s  9.30%  github.com/kayden-vs/Relay/cmd/relay.(*engine).work

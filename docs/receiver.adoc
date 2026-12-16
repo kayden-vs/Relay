@@ -1,0 +1,34 @@
+= Receiving a captured payment
+
+Use link:../demo/merchant.py[the Python receiver] with link:../demo/producer.py[the outbox publisher]. The fastest way to run both is `make demo DEMO_PYTHON=.dev/demo-env/bin/python` after the native setup in README.md. The example keeps one database per projection. Configure the merchant UUID and signing key out of band. The publisher's bearer token never goes to the merchant.
+
+== Verify before parsing
+
+Read at most 65,536 body bytes. Require the expected Webhook-Id UUID, a decimal Webhook-Timestamp in seconds within five minutes of the receiver clock and a valid Webhook-Signature. Reconstruct the signed input with the exact received bytes. For Relay's single v1 signature, the essential Python check is below. Treat missing or malformed fields as failures and use constant-time comparison. The demo accepts an overlap key during rotation.
+
+[source,python]
+----
+import base64
+import hashlib
+import hmac
+import time
+
+def verified(headers, raw, key):
+    event = headers["Webhook-Id"]
+    stamp = headers["Webhook-Timestamp"]
+    if abs(time.time() - int(stamp)) > 300:
+        return False
+    message = event.encode() + b"." + stamp.encode() + b"." + raw
+    signature = base64.b64encode(hmac.digest(key, message, hashlib.sha256)).decode()
+    return hmac.compare_digest("v1," + signature, headers["Webhook-Signature"])
+----
+
+Use the bytes decoded from the mounted base64 secret after removing any whsec_ prefix. Avoid parsing and re-encoding JSON before verification. Validate the signed envelope ID against the header, the merchant against the configured recipient, the type against payment.captured and the schema version against 1. Validate payment_id, amount in minor units, currency and occurrence time. A fresh delivery timestamp says nothing about how old the payment is.
+
+== Commit once within this projection
+
+Write the HTTP receipt and the effect in one local transaction. A unique constraint on (merchant,event) protects against a lost acknowledgement. Another on (merchant,payment) protects this single-capture example when a restore loses Relay's original event ID. Check amount and currency on conflicts. An identical duplicate gets a successful response after commit. Conflicting facts get a rejection for investigation. Keep deduplication history at least 35 days in this profile. Independent projections use distinct databases so one projection cannot suppress another.
+
+Respond with 204 only when the required durable local action is complete. A retry can follow a committed action if the response is lost. A 429 can request a minimum delay in Retry-After, 5xx indicates a retryable failure, and most other 4xx end this delivery. If a second external service must be called, persist that intent locally and define how that service handles repetition. A Relay acknowledgement covers the HTTP response alone.
+
+For a single failed payment, inspect the event's delivery IDs with the project token and compare Webhook-Id to the merchant receipts. In the demo the rate-limited merchant first records a 429 receipt, then commits an effect and disconnects, then sees the same event again. The healthy merchant records one receipt. Both merchants end with one effect each. The reconciler counts two extra receipts including the rejected attempt.

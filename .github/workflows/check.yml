@@ -14,6 +14,7 @@ jobs:
         with:
           go-version-file: go.mod
       - run: make check
+      - run: python3 benchmarks/report.py
       - run: make smoke
       - run: make vuln
       - run: docker compose --profile demo run --build --rm payment-lab

@@ -32,3 +32,15 @@ STUDY_OUTPUT ?= .dev/study-$(shell date -u +%Y%m%dT%H%M%S)
 study:
 	go build -tags failurelab -o bin/relay-lab ./cmd/relay
 	scripts/isolated $(DEMO_PYTHON) tests/scenarios/study.py --output $(STUDY_OUTPUT) $(STUDY_ARGS)
+
+.PHONY: demo
+demo: build
+	scripts/isolated $(DEMO_PYTHON) tests/scenarios/walkthrough.py
+
+.PHONY: profile
+PROFILE_OUTPUT ?= .dev/profile-$(shell date -u +%Y%m%dT%H%M%S)
+profile:
+	go test -c -o bin/relay-tests ./cmd/relay
+	go build -tags failurelab -o bin/relay-lab ./cmd/relay
+	scripts/isolated $(DEMO_PYTHON) tests/scenarios/profile_worker.py $(PROFILE_OUTPUT)
+	@echo "Query plan and Go profiles in $(PROFILE_OUTPUT)"
