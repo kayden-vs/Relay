@@ -1,0 +1,35 @@
+Hashnode draft
+
+Title
+I Paused One Go Worker and Froze My Entire Webhook Queue
+
+Subtitle
+A 950 ms lease, a two-second timeout and a Postgres PID that wouldn't go away.
+
+Slug
+go-worker-postgres-webhook-queue
+
+Tags
+Go, PostgreSQL, Backend Development, Concurrency, Debugging
+
+Search description
+I froze a Go worker after a webhook returned HTTP 204. Two other workers got stuck on a Postgres lock. The clue was a PID that refused to change.
+
+Publishing
+The preview can copy the title and Markdown body separately. The Markdown file itself includes the title on the first line. Use cover.png for the cover image. Keep the illustration credit at the end of the article.
+
+Alt text
+The Go gopher is frozen in a block of ice labelled SIGSTOP, still holding a gold key. Orange envelopes pile up behind it on a conveyor belt.
+
+Experiment notes
+The PID samples and timings in the post came from two new runs in disposable clusters on PostgreSQL 18.7 and Go 1.27.5. Revisions 6af65de and b303173 differ in the Go runtime configuration, regression test and journal. Each run used the failurelab build, a 950 ms lease and 1 ms polling, two delivery goroutines in A and one each in B and C. The run was selected for A having an idle transaction on the scheduler at the observed checkpoint. That happened on the first try before the fix and the second after. The timings illustrate those individual cases. The first attempt times for the unrelated merchant are measured from the event's created_at to the attempt's allocated_at. The late-result table is relative to the first allocation for that event.
+
+Cover production
+Created with the built-in image generation tool. The cover adapts the Go gopher by Renee French (https://go.dev/blog/gopher, https://creativecommons.org/licenses/by/4.0/).
+
+Final prompt
+Use case: illustration-story
+Asset type: wide 2:1 landscape cover illustration for a technical magazine, a backend engineer's article about SIGSTOP and a frozen job queue, 2000x1000. Art fills the entire image.
+Primary request: A single unforgettable visual joke: one small turquoise Go gopher, frozen solid inside a big luminous, transparent faceted ice cube on a stopped industrial mail conveyor, is still tightly clutching one oversized shiny golden brass key with its two little paws. A queue of vivid red-orange paper envelopes is jammed up behind the block. The right-hand outgoing stretch of belt is conspicuously empty.
+Composition: hero ice cube slightly right of center, near 58% of frame width, nearly fills the height with comfortable breathing room. Its front face shows the gopher clearly, large iconic round white eyes with tiny black pupils glancing left in mild panic, little round ears, black nose, two buck teeth, small pale paws and blue fur. The key silhouette with a round bow and two teeth is unmissable against the blue fur. A bright orange rectangular adhesive label stuck at a slight angle on the bottom right corner of the ice cube says exactly “SIGSTOP” in bold condensed black industrial type. Never cover the key or face with the label. A dynamic diagonal, dark navy roller belt runs in from the lower left and out to the right. Queued orange envelopes on the left, upright and overlapping like dominoes, clear triangular flaps, a few crumpled right against the ice. Large clean silhouettes, visible at tiny thumbnail size, safe for a centered banner crop. No border.
+Style: witty, meticulously art-directed midcentury screenprinted editorial illustration for an independent programming journal, chunky confident brush shapes and crisp graphic edges, deliberate ink grain, tiny halftone flecks and imperfect registration. Restricted palette of deep midnight ink navy, rich lapis, electric glacier cyan, warm ivory, vermilion orange and a single gold accent. Ice has angular white highlights, a few trapped air bubbles and frost near the edges. Rich dark navy background with strong negative space, subtle cold glow behind the ice for dramatic contrast. Whimsical deadpan character acting, handmade print finish. No other lettering except SIGSTOP. No headings, no additional characters, logos, data diagrams, watermarks, generic hacker symbols, 3D plastic rendering, or gradients in place of illustration.

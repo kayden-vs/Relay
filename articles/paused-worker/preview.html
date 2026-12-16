@@ -1,0 +1,482 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>I Paused One Go Worker and Froze My Entire Webhook Queue</title>
+<style>
+pre { line-height: 125%; }
+td.linenos .normal { color: #6e7681; background-color: #0d1117; padding-left: 5px; padding-right: 5px; }
+span.linenos { color: #6e7681; background-color: #0d1117; padding-left: 5px; padding-right: 5px; }
+td.linenos .special { color: #e6edf3; background-color: #6e7681; padding-left: 5px; padding-right: 5px; }
+span.linenos.special { color: #e6edf3; background-color: #6e7681; padding-left: 5px; padding-right: 5px; }
+pre .hll { background-color: #6e7681 }
+pre { background: #0d1117; color: #E6EDF3 }
+pre .c { color: #8B949E; font-style: italic } /* Comment */
+pre .err { color: #F85149 } /* Error */
+pre .esc { color: #E6EDF3 } /* Escape */
+pre .g { color: #E6EDF3 } /* Generic */
+pre .k { color: #FF7B72 } /* Keyword */
+pre .l { color: #A5D6FF } /* Literal */
+pre .n { color: #E6EDF3 } /* Name */
+pre .o { color: #FF7B72; font-weight: bold } /* Operator */
+pre .x { color: #E6EDF3 } /* Other */
+pre .p { color: #E6EDF3 } /* Punctuation */
+pre .ch { color: #8B949E; font-style: italic } /* Comment.Hashbang */
+pre .cm { color: #8B949E; font-style: italic } /* Comment.Multiline */
+pre .cp { color: #8B949E; font-weight: bold; font-style: italic } /* Comment.Preproc */
+pre .cpf { color: #8B949E; font-style: italic } /* Comment.PreprocFile */
+pre .c1 { color: #8B949E; font-style: italic } /* Comment.Single */
+pre .cs { color: #8B949E; font-weight: bold; font-style: italic } /* Comment.Special */
+pre .gd { color: #FFA198; background-color: #490202 } /* Generic.Deleted */
+pre .ge { color: #E6EDF3; font-style: italic } /* Generic.Emph */
+pre .ges { color: #E6EDF3; font-weight: bold; font-style: italic } /* Generic.EmphStrong */
+pre .gr { color: #FFA198 } /* Generic.Error */
+pre .gh { color: #79C0FF; font-weight: bold } /* Generic.Heading */
+pre .gi { color: #56D364; background-color: #0F5323 } /* Generic.Inserted */
+pre .go { color: #8B949E } /* Generic.Output */
+pre .gp { color: #8B949E } /* Generic.Prompt */
+pre .gs { color: #E6EDF3; font-weight: bold } /* Generic.Strong */
+pre .gu { color: #79C0FF } /* Generic.Subheading */
+pre .gt { color: #FF7B72 } /* Generic.Traceback */
+pre .g-Underline { color: #E6EDF3; text-decoration: underline } /* Generic.Underline */
+pre .kc { color: #79C0FF } /* Keyword.Constant */
+pre .kd { color: #FF7B72 } /* Keyword.Declaration */
+pre .kn { color: #FF7B72 } /* Keyword.Namespace */
+pre .kp { color: #79C0FF } /* Keyword.Pseudo */
+pre .kr { color: #FF7B72 } /* Keyword.Reserved */
+pre .kt { color: #FF7B72 } /* Keyword.Type */
+pre .ld { color: #79C0FF } /* Literal.Date */
+pre .m { color: #A5D6FF } /* Literal.Number */
+pre .s { color: #A5D6FF } /* Literal.String */
+pre .na { color: #E6EDF3 } /* Name.Attribute */
+pre .nb { color: #E6EDF3 } /* Name.Builtin */
+pre .nc { color: #F0883E; font-weight: bold } /* Name.Class */
+pre .no { color: #79C0FF; font-weight: bold } /* Name.Constant */
+pre .nd { color: #D2A8FF; font-weight: bold } /* Name.Decorator */
+pre .ni { color: #FFA657 } /* Name.Entity */
+pre .ne { color: #F0883E; font-weight: bold } /* Name.Exception */
+pre .nf { color: #D2A8FF; font-weight: bold } /* Name.Function */
+pre .nl { color: #79C0FF; font-weight: bold } /* Name.Label */
+pre .nn { color: #FF7B72 } /* Name.Namespace */
+pre .nx { color: #E6EDF3 } /* Name.Other */
+pre .py { color: #79C0FF } /* Name.Property */
+pre .nt { color: #7EE787 } /* Name.Tag */
+pre .nv { color: #79C0FF } /* Name.Variable */
+pre .ow { color: #FF7B72; font-weight: bold } /* Operator.Word */
+pre .pm { color: #E6EDF3 } /* Punctuation.Marker */
+pre .w { color: #6E7681 } /* Text.Whitespace */
+pre .mb { color: #A5D6FF } /* Literal.Number.Bin */
+pre .mf { color: #A5D6FF } /* Literal.Number.Float */
+pre .mh { color: #A5D6FF } /* Literal.Number.Hex */
+pre .mi { color: #A5D6FF } /* Literal.Number.Integer */
+pre .mo { color: #A5D6FF } /* Literal.Number.Oct */
+pre .sa { color: #79C0FF } /* Literal.String.Affix */
+pre .sb { color: #A5D6FF } /* Literal.String.Backtick */
+pre .sc { color: #A5D6FF } /* Literal.String.Char */
+pre .dl { color: #79C0FF } /* Literal.String.Delimiter */
+pre .sd { color: #A5D6FF } /* Literal.String.Doc */
+pre .s2 { color: #A5D6FF } /* Literal.String.Double */
+pre .se { color: #79C0FF } /* Literal.String.Escape */
+pre .sh { color: #79C0FF } /* Literal.String.Heredoc */
+pre .si { color: #A5D6FF } /* Literal.String.Interpol */
+pre .sx { color: #A5D6FF } /* Literal.String.Other */
+pre .sr { color: #79C0FF } /* Literal.String.Regex */
+pre .s1 { color: #A5D6FF } /* Literal.String.Single */
+pre .ss { color: #A5D6FF } /* Literal.String.Symbol */
+pre .bp { color: #E6EDF3 } /* Name.Builtin.Pseudo */
+pre .fm { color: #D2A8FF; font-weight: bold } /* Name.Function.Magic */
+pre .vc { color: #79C0FF } /* Name.Variable.Class */
+pre .vg { color: #79C0FF } /* Name.Variable.Global */
+pre .vi { color: #79C0FF } /* Name.Variable.Instance */
+pre .vm { color: #79C0FF } /* Name.Variable.Magic */
+pre .il { color: #A5D6FF } /* Literal.Number.Integer.Long */
+*{box-sizing:border-box}
+body{margin:0;background:#fffdf7;color:#12243b;font:20px/1.65 Georgia,serif}
+nav,header,main,figure{width:min(92%,760px);margin:auto}
+nav,figure{max-width:1000px;width:min(92%,1000px)}
+nav{display:flex;align-items:center;gap:8px;padding:18px 0 15px;border-bottom:1px solid #14243b40;flex-wrap:wrap}
+nav b{margin-right:auto;font:800 13px/1.5 ui-monospace,monospace;color:#144c73;letter-spacing:.05em}
+button,nav a{font:bold 14px/1.3 system-ui;padding:8px 12px;border:1px solid #bac7cf;color:#14243b;border-radius:6px;cursor:pointer;background:transparent;text-decoration:none}
+button:last-of-type{color:white;background:#133a59;border-color:#133a59}
+button:hover,nav a:hover{background:#ed5926;color:#fff;border-color:#ed5926}
+header{margin-top:48px}
+h1,h2{font-family:system-ui;letter-spacing:-.045em;line-height:1.1;text-wrap:balance}
+h1{font-size:clamp(34px,5.2vw,58px);margin:0 0 18px;font-weight:820}
+header p{font:500 clamp(17px,2vw,21px)/1.45 system-ui;color:#486074}
+figure{margin:32px auto 38px}
+img{width:100%;height:auto;display:block;border-radius:9px}
+h2{font-size:1.58em;margin:2em 0 .72em;break-after:avoid}
+main{padding-bottom:80px;overflow-wrap:anywhere}
+main a{color:#0c6796;text-underline-offset:.17em;text-decoration-thickness:1px}
+code{font: .83em/1.6 ui-monospace,monospace}
+p code{background:#e9eff0;color:#143b5d;padding:2px 4px;border-radius:3px}
+pre{color:#edf5ff;background:#0c1e33;padding:20px;overflow:auto;border-radius:8px;font-size:18px;line-height:1.45;break-inside:avoid}
+table{font:16px/1.4 system-ui;border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;break-inside:avoid}
+td,th{border-bottom:1px solid #bfcfd7;text-align:left;padding:.75em .6em}
+th{background:#eaf1f2}hr{border:0;border-top:1px solid #c8d7da;margin-top:3em}hr+p{font:15px/1.55 system-ui;color:#456}
+@media(max-width:700px){body{font-size:18px}nav b{width:100%}nav{gap:6px}button,nav a{font-size:12px;padding:7px}table{font-size:13px}pre{font-size:16px}header{margin-top:26px}}
+@media print{nav{display:none}body{font-size:12pt}h1{font-size:30pt}pre{font-size:10pt;white-space:pre-wrap;print-color-adjust:exact}figure{width:82%}}
+</style>
+<nav><b>RELAY / ARTICLE DRAFT</b><button id="title">Copy title</button><button id="body">Copy Markdown body</button><a download href="cover.png">Save cover</a></nav>
+<header><h1>I Paused One Go Worker and Froze My Entire Webhook Queue</h1><p>A 950 ms lease, a two-second timeout and a Postgres PID that wouldn't go away.</p></header>
+<figure><img alt="The Go gopher holds a gold key inside an ice cube marked SIGSTOP as orange envelopes pile up on a conveyor belt." width="1774" height="887" src="cover.png"></figure>
+<main><p>I was trying to get the same webhook delivered twice. I got stuck trying to deliver a completely unrelated one <em>once</em>.</p>
+<p>The first merchant had already committed a payment update and sent back an HTTP <code>204</code>. I'd deliberately paused the Go process that got the response. Two other workers were up and answering readiness probes.</p>
+<p>Twelve seconds later, the second merchant was still waiting.</p>
+<p>I killed the paused process. Both deliveries were done about 64 milliseconds later.</p>
+<h2>Why I wanted a duplicate</h2>
+<p>I'm building <a href="https://github.com/kayden-vs/Relay">Relay</a>, a webhook delivery service in Go and Postgres. It has a little payments lab with a fake payment publisher and a couple of merchant servers. I get to do fairly rude things to all three.</p>
+<p>Here's my favourite place to stop a worker.</p>
+<pre><code class="language-go"><span class="nx">o</span><span class="w"> </span><span class="o">:=</span><span class="w"> </span><span class="nx">e</span><span class="p">.</span><span class="nx">dispatch</span><span class="p">(</span><span class="nx">attemptCtx</span><span class="p">,</span><span class="w"> </span><span class="nx">j</span><span class="p">)</span>
+<span class="nx">cancel</span><span class="p">()</span>
+<span class="nx">span</span><span class="p">.</span><span class="nx">End</span><span class="p">()</span>
+<span class="nx">checkpoint</span><span class="p">(</span><span class="s">"observed"</span><span class="p">)</span>
+
+<span class="c1">// A few lines later, inside the persistence loop</span>
+<span class="nx">err</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">e</span><span class="p">.</span><span class="nx">finish</span><span class="p">(</span><span class="nx">persist</span><span class="p">,</span><span class="w"> </span><span class="nx">j</span><span class="p">,</span><span class="w"> </span><span class="nx">o</span><span class="p">)</span>
+</code></pre>
+<p>At that checkpoint the worker knows the merchant replied. Postgres still thinks the delivery is out on lease. The only copy of that <code>204</code> on Relay's side is sitting in a Go process I'm about to freeze.</p>
+<p>I wanted to see another worker pick up the delivery after the lease expired, send it again, and record the second <code>204</code>. Then I'd wake up the first worker and let it try to take credit.</p>
+<p>Killing the process would've been easier, but a dead worker can't come back with a perfectly valid HTTP response from two seconds ago. That was the part I wanted to test.</p>
+<p>So the <a href="https://github.com/kayden-vs/Relay/blob/6af65de78ebe7b7f035cbf35191bb1feda763ca1/cmd/relay/checkpoint_lab.go">lab build</a> does this.</p>
+<pre><code class="language-go"><span class="nx">syscall</span><span class="p">.</span><span class="nx">Kill</span><span class="p">(</span><span class="nx">os</span><span class="p">.</span><span class="nx">Getpid</span><span class="p">(),</span><span class="w"> </span><span class="nx">syscall</span><span class="p">.</span><span class="nx">SIGSTOP</span><span class="p">)</span>
+</code></pre>
+<p>The test hit its 12-second deadline. I ran it again. It passed.</p>
+<h2>The PID that stayed put</h2>
+<p>For this post I rebuilt the <a href="https://github.com/kayden-vs/Relay/tree/6af65de78ebe7b7f035cbf35191bb1feda763ca1">commit before the fix</a> and made the race easier to hit. I kept two delivery goroutines in worker A, cut the idle poll interval to 1 ms and labelled the Postgres connections by worker.</p>
+<p>Once A had stopped, I submitted a fresh event for a different merchant and started workers B and C. If I'd just messed up the expiry check on the first delivery, the fresh event should still go through.</p>
+<p>It didn't. So I took a few snapshots with <a href="https://www.postgresql.org/docs/18/functions-info.html#FUNCTIONS-INFO-SESSION"><code>pg_blocking_pids()</code></a>.</p>
+<pre><code class="language-sql"><span class="k">SELECT</span><span class="w"> </span><span class="n">application_name</span><span class="p">,</span><span class="w"> </span><span class="n">pid</span><span class="p">,</span><span class="w"> </span><span class="k">state</span><span class="p">,</span><span class="w"> </span><span class="n">wait_event</span><span class="p">,</span>
+<span class="w">       </span><span class="n">pg_blocking_pids</span><span class="p">(</span><span class="n">pid</span><span class="p">)</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="n">blocked_by</span>
+<span class="k">FROM</span><span class="w"> </span><span class="n">pg_stat_activity</span>
+<span class="k">WHERE</span><span class="w"> </span><span class="n">datname</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">current_database</span><span class="p">()</span>
+<span class="w">  </span><span class="k">AND</span><span class="w"> </span><span class="n">application_name</span><span class="w"> </span><span class="k">LIKE</span><span class="w"> </span><span class="s1">'worker-%'</span>
+<span class="w">  </span><span class="k">AND</span><span class="w"> </span><span class="n">xact_start</span><span class="w"> </span><span class="k">IS</span><span class="w"> </span><span class="k">NOT</span><span class="w"> </span><span class="k">NULL</span>
+<span class="k">ORDER</span><span class="w"> </span><span class="k">BY</span><span class="w"> </span><span class="n">application_name</span><span class="p">;</span>
+</code></pre>
+<p>Here's the first clue, 1.24 seconds into the pause. I've shortened the worker names. The PIDs belong to Postgres.</p>
+<pre><code class="language-text">worker    pid    state                wait_event     blocked_by
+A         60855  idle in transaction  ClientRead     {}
+B         60868  active               transactionid  {60855}
+C         60877  active               tuple          {60868}
+</code></pre>
+<p>B was waiting for A. C was queued behind B. And A was <a href="https://www.postgresql.org/docs/18/monitoring-stats.html#MONITORING-PG-STAT-ACTIVITY-VIEW">waiting for its client</a> to say something.</p>
+<p>Fair enough. I'd just sent its client <code>SIGSTOP</code>.</p>
+<p>Except, where did A get an open transaction from?</p>
+<p>I'd gone to some trouble to make sure the worker committed its claim before making an HTTP call. The transaction that records the result hadn't even started yet.</p>
+<p>Here's what I saw when I lined up the PIDs from three snapshots.</p>
+<table>
+<thead>
+<tr>
+<th>Time since pause</th>
+<th style="text-align:right">Worker A</th>
+<th style="text-align:right">Worker B</th>
+<th style="text-align:right">Worker C</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1.24 s</td>
+<td style="text-align:right">60855</td>
+<td style="text-align:right">60868</td>
+<td style="text-align:right">60877</td>
+</tr>
+<tr>
+<td>5.70 s</td>
+<td style="text-align:right">60855</td>
+<td style="text-align:right">60888</td>
+<td style="text-align:right">60890</td>
+</tr>
+<tr>
+<td>12.25 s</td>
+<td style="text-align:right">60855</td>
+<td style="text-align:right">60908</td>
+<td style="text-align:right">60910</td>
+</tr>
+</tbody>
+</table>
+<p>The timeouts on B and C were working. They kept coming back on fresh connections to wait behind the same guy.</p>
+<h2>The other goroutine</h2>
+<p>I kept looking at the goroutine that sent the webhook. Scroll back up to that <code>syscall.Kill</code> call and look at the first argument.</p>
+<p><code>os.Getpid()</code>.</p>
+<p>I'd stopped every goroutine in A. Including the one looking for its next job.</p>
+<p>Relay lets eligible projects take turns, and within each project its merchants take turns. To keep two processes from handing out the same last available slot, I made them agree on whose turn it is by locking a single row in Postgres.</p>
+<p>Here's the order inside <a href="https://github.com/kayden-vs/Relay/blob/6af65de78ebe7b7f035cbf35191bb1feda763ca1/cmd/relay/fleet.go#L87-L116">the claim transaction</a>, abbreviated.</p>
+<pre><code class="language-sql"><span class="k">BEGIN</span><span class="p">;</span>
+<span class="k">SELECT</span><span class="w"> </span><span class="n">singleton</span><span class="w"> </span><span class="k">FROM</span><span class="w"> </span><span class="n">scheduler</span><span class="w"> </span><span class="k">FOR</span><span class="w"> </span><span class="k">UPDATE</span><span class="p">;</span>
+
+<span class="c1">-- Reclaim expired leases.</span>
+<span class="c1">-- Pick an eligible delivery with FOR UPDATE SKIP LOCKED.</span>
+<span class="c1">-- If we found one, allocate an attempt and advance the turn.</span>
+
+<span class="k">COMMIT</span><span class="p">;</span>
+</code></pre>
+<p>See where <code>SKIP LOCKED</code> is?</p>
+<p>B and C were both stuck on line two.</p>
+<p>The last query on PID 60855 was the one that looks for an eligible delivery. A's second goroutine had made it past the scheduler lock. By the time I took the snapshot, Postgres had finished the query and was waiting for the next command. That command should've been <code>COMMIT</code>.</p>
+<p>At that instant, the only delivery in the database was the one A had just sent.</p>
+<p><strong>The poll that froze the queue had found zero jobs.</strong></p>
+<p>Even the code that reclaims expired leases sits behind that lock. The lab lease was 950 ms. At the last snapshot, it was 11,328 ms overdue.</p>
+<h2>I already had three timeouts</h2>
+<p>The lease tells another worker when it's allowed to take over. Somebody still has to run the SQL that does it.</p>
+<p>The claim also had a two-second Go context, passed straight to <code>BeginTx</code>. <a href="https://pkg.go.dev/database/sql#DB.BeginTx">Go's <code>database/sql</code> package</a> rolls back the transaction when that context is cancelled. I had a deferred rollback in there too.</p>
+<p>Both require Go to get some CPU time.</p>
+<p>That left the five-second <code>statement_timeout</code> I'd set in Postgres. Which statement was taking five seconds on connection 60855?</p>
+<p>None. It had finished its last one.</p>
+<p>This also explains why killing A worked so well in the local lab. Postgres saw the connection close and rolled back the open transaction. A paused process could keep that socket open for as long as I cared to watch.</p>
+<p>The twelve seconds came from my test harness. As far as Postgres was concerned, A was still thinking.</p>
+<h2>My favourite log line from the rerun</h2>
+<p>I added <a href="https://github.com/kayden-vs/Relay/commit/b303173ca784a0b75bebcde5dfdd464cdacded27">two settings</a> to Relay's runtime connections. These values are in milliseconds, on Postgres 18.</p>
+<pre><code class="language-go"><span class="nx">cfg</span><span class="p">.</span><span class="nx">db</span><span class="p">.</span><span class="nx">RuntimeParams</span><span class="p">[</span><span class="s">"idle_in_transaction_session_timeout"</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">"2000"</span>
+<span class="nx">cfg</span><span class="p">.</span><span class="nx">db</span><span class="p">.</span><span class="nx">RuntimeParams</span><span class="p">[</span><span class="s">"transaction_timeout"</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">"5000"</span>
+</code></pre>
+<p>The first gives a client two seconds of silence inside an open transaction. The second caps the whole transaction at five seconds, even if the client keeps sending short queries. <a href="https://www.postgresql.org/docs/18/runtime-config-client.html#RUNTIME-CONFIG-CLIENT-STATEMENT">Both can terminate the session</a>. I keep migrations out of this policy.</p>
+<p>I ran the experiment again. This time I left A frozen and watched the Postgres log.</p>
+<pre><code class="language-text">[61059] FATAL:  terminating connection due to idle-in-transaction timeout
+</code></pre>
+<p>The other merchant's webhook got its first attempt in <strong>1,992 ms</strong>. In the previous run it had waited <strong>12,261 ms</strong>, right up until I killed A.</p>
+<p>I still have a single row that can stall every worker trying to claim a job. Two seconds is a long time to make an unrelated merchant wait. The improvement I care about is that Postgres can now get the queue moving even if A never runs another instruction.</p>
+<p>The <a href="https://github.com/kayden-vs/Relay/blob/b303173ca784a0b75bebcde5dfdd464cdacded27/cmd/relay/engine_test.go#L121-L135">regression test</a> is a lot less entertaining. One connection takes the scheduler lock and goes quiet. A second connection has to acquire it within the test deadline. Then I try to commit the first transaction and assert that it fails.</p>
+<h2>Anyway, did I get my duplicate?</h2>
+<p>Yep. Once the replacement had finished, I sent A <code>SIGCONT</code>. Here's what Relay recorded for that first webhook, timed from the original attempt allocation.</p>
+<table>
+<thead>
+<tr>
+<th style="text-align:right">Elapsed</th>
+<th style="text-align:right">Attempt</th>
+<th>What Relay recorded</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:right">2,017 ms</td>
+<td style="text-align:right">1</td>
+<td>Lease reclaimed, outcome unknown</td>
+</tr>
+<tr>
+<td style="text-align:right">2,054 ms</td>
+<td style="text-align:right">2</td>
+<td>HTTP 204, delivery acknowledged</td>
+</tr>
+<tr>
+<td style="text-align:right">2,316 ms</td>
+<td style="text-align:right">1</td>
+<td>HTTP 204, late</td>
+</tr>
+</tbody>
+</table>
+<p>The first <code>204</code> was the last one to make it into the database.</p>
+<p>Relay <a href="https://github.com/kayden-vs/Relay/blob/b303173ca784a0b75bebcde5dfdd464cdacded27/cmd/relay/worker.go#L19-L37">locks the delivery row</a> before deciding what to do with a response.</p>
+<pre><code class="language-sql"><span class="k">SELECT</span><span class="w"> </span><span class="k">state</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'leased'</span><span class="w"> </span><span class="k">AND</span><span class="w"> </span><span class="n">generation</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="err">$</span><span class="mi">2</span>
+<span class="k">FROM</span><span class="w"> </span><span class="n">deliveries</span>
+<span class="k">WHERE</span><span class="w"> </span><span class="n">id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="err">$</span><span class="mi">1</span>
+<span class="k">FOR</span><span class="w"> </span><span class="k">UPDATE</span><span class="p">;</span>
+</code></pre>
+<p>A came back holding generation 1. The delivery had already been acknowledged on generation 2. So A got to add a line to the history and change absolutely nothing about the outcome.</p>
+<p>On the <a href="https://github.com/kayden-vs/Relay/blob/d5c8360bc1c7d21d7ce89e541d9aa0f5317d0a17/demo/merchant.py#L63-L69">merchant side</a>, both requests carried the same event ID. The handler writes a receipt for every request, but the payment update has a unique <code>(merchant, event)</code> key. I checked both tables.</p>
+<pre><code class="language-text">receipts   effects
+       2         1
+</code></pre>
+<p>There it was. The duplicate I'd been trying to get all along.</p>
+<hr />
+<p><em>The cover illustration adapts the <a href="https://go.dev/blog/gopher">Go gopher</a> by Renee French, licensed under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.</em></p>
+</main>
+<textarea hidden id="markdown">I was trying to get the same webhook delivered twice. I got stuck trying to deliver a completely unrelated one *once*.
+
+The first merchant had already committed a payment update and sent back an HTTP `204`. I&#x27;d deliberately paused the Go process that got the response. Two other workers were up and answering readiness probes.
+
+Twelve seconds later, the second merchant was still waiting.
+
+I killed the paused process. Both deliveries were done about 64 milliseconds later.
+
+## Why I wanted a duplicate
+
+I&#x27;m building [Relay](https://github.com/kayden-vs/Relay), a webhook delivery service in Go and Postgres. It has a little payments lab with a fake payment publisher and a couple of merchant servers. I get to do fairly rude things to all three.
+
+Here&#x27;s my favourite place to stop a worker.
+
+```go
+o := e.dispatch(attemptCtx, j)
+cancel()
+span.End()
+checkpoint(&quot;observed&quot;)
+
+// A few lines later, inside the persistence loop
+err = e.finish(persist, j, o)
+```
+
+At that checkpoint the worker knows the merchant replied. Postgres still thinks the delivery is out on lease. The only copy of that `204` on Relay&#x27;s side is sitting in a Go process I&#x27;m about to freeze.
+
+I wanted to see another worker pick up the delivery after the lease expired, send it again, and record the second `204`. Then I&#x27;d wake up the first worker and let it try to take credit.
+
+Killing the process would&#x27;ve been easier, but a dead worker can&#x27;t come back with a perfectly valid HTTP response from two seconds ago. That was the part I wanted to test.
+
+So the [lab build](https://github.com/kayden-vs/Relay/blob/6af65de78ebe7b7f035cbf35191bb1feda763ca1/cmd/relay/checkpoint_lab.go) does this.
+
+```go
+syscall.Kill(os.Getpid(), syscall.SIGSTOP)
+```
+
+The test hit its 12-second deadline. I ran it again. It passed.
+
+## The PID that stayed put
+
+For this post I rebuilt the [commit before the fix](https://github.com/kayden-vs/Relay/tree/6af65de78ebe7b7f035cbf35191bb1feda763ca1) and made the race easier to hit. I kept two delivery goroutines in worker A, cut the idle poll interval to 1 ms and labelled the Postgres connections by worker.
+
+Once A had stopped, I submitted a fresh event for a different merchant and started workers B and C. If I&#x27;d just messed up the expiry check on the first delivery, the fresh event should still go through.
+
+It didn&#x27;t. So I took a few snapshots with [`pg_blocking_pids()`](https://www.postgresql.org/docs/18/functions-info.html#FUNCTIONS-INFO-SESSION).
+
+```sql
+SELECT application_name, pid, state, wait_event,
+       pg_blocking_pids(pid) AS blocked_by
+FROM pg_stat_activity
+WHERE datname = current_database()
+  AND application_name LIKE &#x27;worker-%&#x27;
+  AND xact_start IS NOT NULL
+ORDER BY application_name;
+```
+
+Here&#x27;s the first clue, 1.24 seconds into the pause. I&#x27;ve shortened the worker names. The PIDs belong to Postgres.
+
+```text
+worker    pid    state                wait_event     blocked_by
+A         60855  idle in transaction  ClientRead     {}
+B         60868  active               transactionid  {60855}
+C         60877  active               tuple          {60868}
+```
+
+B was waiting for A. C was queued behind B. And A was [waiting for its client](https://www.postgresql.org/docs/18/monitoring-stats.html#MONITORING-PG-STAT-ACTIVITY-VIEW) to say something.
+
+Fair enough. I&#x27;d just sent its client `SIGSTOP`.
+
+Except, where did A get an open transaction from?
+
+I&#x27;d gone to some trouble to make sure the worker committed its claim before making an HTTP call. The transaction that records the result hadn&#x27;t even started yet.
+
+Here&#x27;s what I saw when I lined up the PIDs from three snapshots.
+
+| Time since pause | Worker A | Worker B | Worker C |
+| --- | ---: | ---: | ---: |
+| 1.24 s | 60855 | 60868 | 60877 |
+| 5.70 s | 60855 | 60888 | 60890 |
+| 12.25 s | 60855 | 60908 | 60910 |
+
+The timeouts on B and C were working. They kept coming back on fresh connections to wait behind the same guy.
+
+## The other goroutine
+
+I kept looking at the goroutine that sent the webhook. Scroll back up to that `syscall.Kill` call and look at the first argument.
+
+`os.Getpid()`.
+
+I&#x27;d stopped every goroutine in A. Including the one looking for its next job.
+
+Relay lets eligible projects take turns, and within each project its merchants take turns. To keep two processes from handing out the same last available slot, I made them agree on whose turn it is by locking a single row in Postgres.
+
+Here&#x27;s the order inside [the claim transaction](https://github.com/kayden-vs/Relay/blob/6af65de78ebe7b7f035cbf35191bb1feda763ca1/cmd/relay/fleet.go#L87-L116), abbreviated.
+
+```sql
+BEGIN;
+SELECT singleton FROM scheduler FOR UPDATE;
+
+-- Reclaim expired leases.
+-- Pick an eligible delivery with FOR UPDATE SKIP LOCKED.
+-- If we found one, allocate an attempt and advance the turn.
+
+COMMIT;
+```
+
+See where `SKIP LOCKED` is?
+
+B and C were both stuck on line two.
+
+The last query on PID 60855 was the one that looks for an eligible delivery. A&#x27;s second goroutine had made it past the scheduler lock. By the time I took the snapshot, Postgres had finished the query and was waiting for the next command. That command should&#x27;ve been `COMMIT`.
+
+At that instant, the only delivery in the database was the one A had just sent.
+
+**The poll that froze the queue had found zero jobs.**
+
+Even the code that reclaims expired leases sits behind that lock. The lab lease was 950 ms. At the last snapshot, it was 11,328 ms overdue.
+
+## I already had three timeouts
+
+The lease tells another worker when it&#x27;s allowed to take over. Somebody still has to run the SQL that does it.
+
+The claim also had a two-second Go context, passed straight to `BeginTx`. [Go&#x27;s `database/sql` package](https://pkg.go.dev/database/sql#DB.BeginTx) rolls back the transaction when that context is cancelled. I had a deferred rollback in there too.
+
+Both require Go to get some CPU time.
+
+That left the five-second `statement_timeout` I&#x27;d set in Postgres. Which statement was taking five seconds on connection 60855?
+
+None. It had finished its last one.
+
+This also explains why killing A worked so well in the local lab. Postgres saw the connection close and rolled back the open transaction. A paused process could keep that socket open for as long as I cared to watch.
+
+The twelve seconds came from my test harness. As far as Postgres was concerned, A was still thinking.
+
+## My favourite log line from the rerun
+
+I added [two settings](https://github.com/kayden-vs/Relay/commit/b303173ca784a0b75bebcde5dfdd464cdacded27) to Relay&#x27;s runtime connections. These values are in milliseconds, on Postgres 18.
+
+```go
+cfg.db.RuntimeParams[&quot;idle_in_transaction_session_timeout&quot;] = &quot;2000&quot;
+cfg.db.RuntimeParams[&quot;transaction_timeout&quot;] = &quot;5000&quot;
+```
+
+The first gives a client two seconds of silence inside an open transaction. The second caps the whole transaction at five seconds, even if the client keeps sending short queries. [Both can terminate the session](https://www.postgresql.org/docs/18/runtime-config-client.html#RUNTIME-CONFIG-CLIENT-STATEMENT). I keep migrations out of this policy.
+
+I ran the experiment again. This time I left A frozen and watched the Postgres log.
+
+```text
+[61059] FATAL:  terminating connection due to idle-in-transaction timeout
+```
+
+The other merchant&#x27;s webhook got its first attempt in **1,992 ms**. In the previous run it had waited **12,261 ms**, right up until I killed A.
+
+I still have a single row that can stall every worker trying to claim a job. Two seconds is a long time to make an unrelated merchant wait. The improvement I care about is that Postgres can now get the queue moving even if A never runs another instruction.
+
+The [regression test](https://github.com/kayden-vs/Relay/blob/b303173ca784a0b75bebcde5dfdd464cdacded27/cmd/relay/engine_test.go#L121-L135) is a lot less entertaining. One connection takes the scheduler lock and goes quiet. A second connection has to acquire it within the test deadline. Then I try to commit the first transaction and assert that it fails.
+
+## Anyway, did I get my duplicate?
+
+Yep. Once the replacement had finished, I sent A `SIGCONT`. Here&#x27;s what Relay recorded for that first webhook, timed from the original attempt allocation.
+
+| Elapsed | Attempt | What Relay recorded |
+| ---: | ---: | --- |
+| 2,017 ms | 1 | Lease reclaimed, outcome unknown |
+| 2,054 ms | 2 | HTTP 204, delivery acknowledged |
+| 2,316 ms | 1 | HTTP 204, late |
+
+The first `204` was the last one to make it into the database.
+
+Relay [locks the delivery row](https://github.com/kayden-vs/Relay/blob/b303173ca784a0b75bebcde5dfdd464cdacded27/cmd/relay/worker.go#L19-L37) before deciding what to do with a response.
+
+```sql
+SELECT state = &#x27;leased&#x27; AND generation = $2
+FROM deliveries
+WHERE id = $1
+FOR UPDATE;
+```
+
+A came back holding generation 1. The delivery had already been acknowledged on generation 2. So A got to add a line to the history and change absolutely nothing about the outcome.
+
+On the [merchant side](https://github.com/kayden-vs/Relay/blob/d5c8360bc1c7d21d7ce89e541d9aa0f5317d0a17/demo/merchant.py#L63-L69), both requests carried the same event ID. The handler writes a receipt for every request, but the payment update has a unique `(merchant, event)` key. I checked both tables.
+
+```text
+receipts   effects
+       2         1
+```
+
+There it was. The duplicate I&#x27;d been trying to get all along.
+
+---
+
+*The cover illustration adapts the [Go gopher](https://go.dev/blog/gopher) by Renee French, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).*</textarea>
+<script>
+for (const button of document.querySelectorAll('button')) {
+const original=button.textContent;
+button.onclick=async()=>{
+ const source=button.id==='title'?document.querySelector('h1').textContent:document.querySelector('#markdown').value;
+ try {await navigator.clipboard.writeText(source);button.textContent='Copied'}
+ catch { const t=document.querySelector('#markdown');const value=t.value;t.hidden=false;t.value=source;t.select();let ok=document.execCommand('copy');t.value=value;t.hidden=true;button.textContent=ok?'Copied':'Open article.md' }
+ setTimeout(()=>button.textContent=original,1500)
+}}
+</script></html>
