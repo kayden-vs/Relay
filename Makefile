@@ -26,3 +26,9 @@ lab:
 recovery: build
 	scripts/build-bridge
 	scripts/isolated $(DEMO_PYTHON) tests/scenarios/recovery.py
+
+.PHONY: study
+STUDY_OUTPUT ?= .dev/study-$(shell date -u +%Y%m%dT%H%M%S)
+study:
+	go build -tags failurelab -o bin/relay-lab ./cmd/relay
+	scripts/isolated $(DEMO_PYTHON) tests/scenarios/study.py --output $(STUDY_OUTPUT) $(STUDY_ARGS)
