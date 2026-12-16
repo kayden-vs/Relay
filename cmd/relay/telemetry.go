@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"net/http"
 	"os"
+	"runtime"
 	"strconv"
 	"time"
 
@@ -29,7 +30,9 @@ type telemetry struct {
 
 func newTelemetry(ctx context.Context, role string, db *sql.DB) (*telemetry, func(), error) {
 	t := &telemetry{db: db, reg: prometheus.NewRegistry(), accepted: prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "relay_acceptance_seconds", Help: "Submission response duration."}, []string{"status"}), attempts: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "relay_attempts_total", Help: "Locally observed attempts."}, []string{"outcome"}), timings: prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "relay_delivery_seconds", Help: "Delivery timings in seconds."}, []string{"measurement"})}
-	t.reg.MustRegister(t.accepted, t.attempts, t.timings)
+	t.reg.MustRegister(t.accepted, t.attempts, t.timings, prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+		Name: "relay_goroutines", Help: "Current process goroutines including this scrape.",
+	}, func() float64 { return float64(runtime.NumGoroutine()) }))
 	stop := func() {}
 	if os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") != "" {
 		exporter, err := otlptracehttp.New(ctx, otlptracehttp.WithTimeout(time.Second))

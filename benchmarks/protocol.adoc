@@ -1,0 +1,25 @@
+= V7 measurement plan
+:revdate: 2026-12-16
+
+== Questions and decision rules
+
+Freeze the design before comparing schedulers. Run each case twice, with fresh databases and the same seed. Include cold application pools after readiness, no discarded warmup. The target is an explainable local envelope. Keep each repetition separate.
+
+[cols="1,2,2"]
+|===
+|Experiment |Hypothesis |Evidence and decision
+|Steady 30, 80 and 160 arrivals/s for 18 s |The serialized database path eventually limits sustained drain. |Report the highest tested rate passing both repetitions with zero drops, rejections, ambiguity or terminal failures, at least 99% of planned deliveries acknowledged by arrival cutoff, at most five additional outstanding between midpoint and cutoff and final complete accounting. This is a short-window criterion.
+|Step 20/100/260 for 4 s each |At least one step grows backlog or refuses work. |Compare per-step deltas of acknowledgements, outstanding work, age and HTTP classes. Never treat refused arrivals as completions.
+|Burst 240/s for 2 s then 20/s for 9 s |Fresh traffic still progresses after a burst. |Compare peak vs final outstanding and time to return to at most four while arrivals continue.
+|Noisy merchant and noisy publisher, each 110/s for 5 s |Caps or rotation protect a small healthy group. |Compare healthy first-allocation p95 and accepted share at fixed resources, alongside overall acknowledgements/s, claim cost and drain. Require an improvement in both repetitions to claim a consistent win.
+|Full receiver outage for first 2 s of 8 at 35/s |Scheduled retries contend with fresh work after recovery. |Measure retry allocations, scheduled work, time to clear and duplicate receipts. Report exhausted runs.
+|Mixed payloads, 40/s for 7 s |Large envelopes raise storage and admission cost. |Separate successful POST timing by padding and measure growth.
+|Subscription counts 1, 5, 20 at 3/s for 5 s |Higher fan-out increases obligations faster than admission cost. |Compare accepted POST p50/p95 and actual intents per key.
+|One vs two processes at 80/s |Additional processes may only increase contention. |Keep four total slots and compare successful drain, claim means and sampled lock waits. Disclose extra connection headroom.
+|History and cleanup, 30/s for 8 s |Scanning retained rows costs more than a fresh queue. |Load 6,000 old terminal deliveries. Compare admission and claim cost to the low-rate case. Record bounded cleanup, table maintenance and space. Inspect a plan before proposing any index change.
+|Worker loss, 35/s for 7 s |A crash after receiver commit leaves a reclaimable generation. |Kill after a receipt, restart under continued load. Require expiry, a repeated HTTP receipt and exactly one effect for that projection.
+|===
+
+Use synthetic traffic only. Python schedules absolute arrivals against monotonic time and runs a bounded concurrent HTTP generator, avoiding a separate k6 installation. Never delay the next arrival until the previous response. Drop explicitly when 32 clients are busy or more than 100 ms late. Persist the source manifest before sending. Keep independent merchant receipts and effects in another database. Verify the complete key, target and effect sets against scoped Relay API exports. A mismatch fails the study. Account for incomplete cohorts at the arrival cutoff and drain after closing submissions. Keep normal PostgreSQL durability, signature checks, destination controls, bounded retries and lease expiry. Collect performance from non-race binaries only.
+
+Only change a query or scheduling policy after a measured bottleneck, separate before/after comparison and correctness regression. A mixed tradeoff is evidence to publish, not a reason to tune the test.
