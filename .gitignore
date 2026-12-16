@@ -8,3 +8,6 @@ __pycache__/
 !docs/stages/V2.md
 
 !docs/stages/V[34567].md
+articles/
+docs/stages/
+docs/guide/
