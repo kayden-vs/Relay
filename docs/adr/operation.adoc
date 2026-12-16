@@ -1,0 +1,6 @@
+= 014. Expand before depending on new history
+:revdate: 2026-12-16
+
+The original V5 readiness check rejects any future version. Roll out a bridge release first. It accepts schema 5 and the reviewed additive schema 6 only. Migrate once with the newer binary. Keep old writes valid. The final release may then require 6. Roll back the application to the bridge while keeping the new schema. Giving every binary an open-ended minimum version would also admit destructive future changes.
+
+Gate actual requests, claims and operator commands on compatibility. Readiness alone requires a cooperating load balancer and cannot stop a polling worker. Extra database round trips trade throughput for a check that can also recover across database restarts. Finish previously allocated work under the generation fence. Quiesce roles for any incompatible DDL.

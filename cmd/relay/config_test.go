@@ -39,3 +39,22 @@ func TestLoadConfig(t *testing.T) {
 		t.Fatal("accepted empty credential")
 	}
 }
+
+func TestRuntimeUserSeparation(t *testing.T) {
+	password := filepath.Join(t.TempDir(), "password")
+	if err := os.WriteFile(password, []byte("test"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("RELAY_DB_PASSWORD_FILE", password)
+	t.Setenv("RELAY_DB_USER", "relay_worker")
+	if cfg, err := loadConfig("worker"); err != nil || cfg.db.User != "relay_worker" {
+		t.Fatal("worker user rejected")
+	}
+	if _, err := loadConfig("api"); err == nil {
+		t.Fatal("API accepted worker user")
+	}
+	t.Setenv("RELAY_DB_USER", "relay_migrate")
+	if cfg, err := loadConfig("migrate"); err != nil || cfg.db.RuntimeParams["lock_timeout"] == "" {
+		t.Fatal("missing migration lock timeout")
+	}
+}

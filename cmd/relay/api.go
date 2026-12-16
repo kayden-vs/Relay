@@ -63,6 +63,10 @@ func (e *engine) authorized(next func(http.ResponseWriter, *http.Request, string
 			reject(w, 401, "unauthorized")
 			return
 		}
+		if !compatible(ctx, e.db) {
+			reject(w, 503, "unavailable")
+			return
+		}
 		var project string
 		var verifier []byte
 		err := e.db.QueryRowContext(ctx, "SELECT project,verifier FROM publisher_keys WHERE id=$1 AND NOT revoked", id).Scan(&project, &verifier)

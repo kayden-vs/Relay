@@ -53,14 +53,20 @@ func loadConfig(role string) (config, error) {
 	if password == "" || strings.ContainsAny(password, "\r\n\x00") {
 		return cfg, errors.New("RELAY_DB_PASSWORD_FILE requires one nonempty password line")
 	}
-	dsn := url.URL{Scheme: "postgres", User: url.UserPassword("relay", password), Host: net.JoinHostPort("127.0.0.1", port), Path: "/relay", RawQuery: "sslmode=disable&connect_timeout=2&search_path=public"}
+	user := setting("RELAY_DB_USER", "relay")
+	if user != "relay" && user != "relay_"+role {
+		return cfg, errors.New("invalid RELAY_DB_USER for role")
+	}
+	dsn := url.URL{Scheme: "postgres", User: url.UserPassword(user, password), Host: net.JoinHostPort("127.0.0.1", port), Path: "/relay", RawQuery: "sslmode=disable&connect_timeout=2&search_path=public"}
 	cfg.db, err = pgx.ParseConfig(dsn.String())
 	if err != nil {
 		return cfg, errors.New("invalid PostgreSQL connection configuration")
 	}
 	cfg.db.RuntimeParams["synchronous_commit"] = "on"
 	cfg.db.RuntimeParams["statement_timeout"] = "5000"
-	if role != "migrate" {
+	if role == "migrate" {
+		cfg.db.RuntimeParams["lock_timeout"] = "1500"
+	} else {
 		// A stopped process cannot cancel its transaction or release fleet locks.
 		cfg.db.RuntimeParams["transaction_timeout"] = "5000"
 		cfg.db.RuntimeParams["idle_in_transaction_session_timeout"] = "2000"

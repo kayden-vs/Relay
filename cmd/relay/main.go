@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"database/sql"
 	"errors"
 	"log/slog"
@@ -50,6 +51,9 @@ func run(ctx context.Context, role string, log *slog.Logger) error {
 	if role == "operator" {
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
+		if !compatible(ctx, db) {
+			return errors.New("operator database unavailable or incompatible")
+		}
 		return operator(ctx, db, os.Args[2:])
 	}
 	if role == "migrate" {
@@ -75,13 +79,21 @@ func run(ctx context.Context, role string, log *slog.Logger) error {
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		probe, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
-		if !ready(probe, db) {
+		if !ready(probe, db, role) {
 			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 			return
 		}
 		w.WriteHeader(http.StatusOK)
 	})
 	server := &http.Server{Handler: mux, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
+	cert, key := os.Getenv("RELAY_TLS_CERT_FILE"), os.Getenv("RELAY_TLS_KEY_FILE")
+	if role == "api" && (cert != "" || key != "") {
+		pair, err := tls.LoadX509KeyPair(cert, key)
+		if err != nil {
+			return errors.New("invalid API TLS certificate or key")
+		}
+		server.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{pair}}
+	}
 	listener, err := net.Listen("tcp", cfg.addr)
 	if err != nil {
 		return errors.New("cannot bind RELAY_LISTEN_ADDR; check the address and port")
@@ -114,7 +126,14 @@ func run(ctx context.Context, role string, log *slog.Logger) error {
 	}
 	defer func() { stopWork(); <-finished }()
 	done := make(chan error, 1)
-	go func() { done <- server.Serve(netutil.LimitListener(listener, 64)) }()
+	go func() {
+		limited := netutil.LimitListener(listener, 64)
+		if server.TLSConfig != nil {
+			done <- server.ServeTLS(limited, "", "")
+		} else {
+			done <- server.Serve(limited)
+		}
+	}()
 	log.Info("listening", "address", listener.Addr().String())
 	select {
 	case <-ctx.Done():
@@ -126,9 +145,27 @@ func run(ctx context.Context, role string, log *slog.Logger) error {
 	}
 }
 
-func ready(ctx context.Context, db *sql.DB) bool {
-	const query = `SELECT version_id = 5 AND is_applied AND to_regclass('public.deliveries') IS NOT NULL
+func compatible(ctx context.Context, db *sql.DB) bool {
+	const query = `SELECT version_id IN (5,6) AND is_applied AND to_regclass('public.deliveries') IS NOT NULL
 		FROM public.goose_db_version ORDER BY id DESC LIMIT 1`
-	var compatible bool
-	return db.QueryRowContext(ctx, query).Scan(&compatible) == nil && compatible
+	var ok bool
+	return db.QueryRowContext(ctx, query).Scan(&ok) == nil && ok
+}
+
+func ready(ctx context.Context, db *sql.DB, role string) bool {
+	if !compatible(ctx, db) {
+		return false
+	}
+	query := `SELECT has_table_privilege('publisher_keys','SELECT')
+		AND has_table_privilege('event_receipts','SELECT')
+		AND has_table_privilege('events','INSERT') AND has_table_privilege('payloads','INSERT')
+		AND has_table_privilege('deliveries','INSERT')`
+	if role == "worker" {
+		query = `SELECT has_column_privilege('scheduler','grant_number','UPDATE')
+			AND has_column_privilege('deliveries','state','UPDATE')
+			AND has_table_privilege('attempts','INSERT') AND has_table_privilege('observations','INSERT')
+			AND has_table_privilege('reservations','SELECT')`
+	}
+	var ok bool
+	return db.QueryRowContext(ctx, query).Scan(&ok) == nil && ok
 }

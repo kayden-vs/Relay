@@ -96,6 +96,9 @@ ORDER BY CASE WHEN $1='fair' THEN p.last_grant END, CASE WHEN $1='fair' THEN p.i
 func (e *engine) claim(ctx context.Context) (j job, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
+	if !compatible(ctx, e.db) {
+		return j, errors.New("worker database unavailable or incompatible")
+	}
 	tx, err := e.db.BeginTx(ctx, nil)
 	if err != nil {
 		return j, err

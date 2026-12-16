@@ -134,3 +134,17 @@ func TestPostgresFencing(t *testing.T) {
 		t.Fatal("idle grant transaction survived")
 	}
 }
+
+func TestDialRefusesChangedAddress(t *testing.T) {
+	t.Setenv("RELAY_HTTPS_PEERS", "localhost:443=8.8.8.8")
+	r, err := approve("https://localhost/hook")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.dial(t.Context(), "tcp", r.address); !errors.Is(err, denied) {
+		t.Fatal("allowed resolution outside current pin", err)
+	}
+	if _, err := r.dial(t.Context(), "tcp", "other.example:443"); !errors.Is(err, denied) {
+		t.Fatal("allowed authority change", err)
+	}
+}
