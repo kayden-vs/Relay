@@ -1,0 +1,47 @@
+# Add after deploy/observability.yaml when Relay runs in WSL with Docker Desktop.
+# Keep the published ports local. The containers share the Compose network.
+services:
+  prometheus:
+    network_mode: !reset null
+    ports: ["127.0.0.1:9090:9090"]
+    command: ["--config.file=/etc/prometheus/desktop.yml", "--storage.tsdb.retention.time=1d"]
+    configs:
+      - source: desktop_scrapes
+        target: /etc/prometheus/desktop.yml
+  grafana:
+    network_mode: !reset null
+    ports: ["127.0.0.1:3000:3000"]
+    environment:
+      GF_SERVER_HTTP_ADDR: 0.0.0.0
+      GF_PATHS_PROVISIONING: /etc/grafana/desktop
+    volumes:
+      - ./deploy/grafana/provisioning/dashboards:/etc/grafana/desktop/dashboards:ro
+    configs:
+      - source: desktop_datasources
+        target: /etc/grafana/desktop/datasources/relay.yaml
+
+configs:
+  desktop_scrapes:
+    content: |
+      global:
+        scrape_interval: 5s
+      scrape_configs:
+        - job_name: relay-api
+          static_configs: [{targets: ["host.docker.internal:8080"]}]
+        - job_name: relay-worker
+          static_configs: [{targets: ["host.docker.internal:8081"]}]
+  desktop_datasources:
+    content: |
+      apiVersion: 1
+      datasources:
+        - name: Prometheus
+          uid: prometheus
+          type: prometheus
+          access: proxy
+          url: http://prometheus:9090
+          isDefault: true
+        - name: Tempo
+          uid: tempo
+          type: tempo
+          access: proxy
+          url: http://tempo:3200

@@ -1,8 +1,22 @@
 # Relay
 
-Relay is a self-hosted webhook delivery service built with Go and PostgreSQL. A publisher submits an event to one operator-approved endpoint or to the matching subscriptions of **one recipient**. Relay returns `202 Accepted` after PostgreSQL commits the event, exact outbound body bytes and every delivery intent. Separate workers sign and deliver each target independently.
+Relay is a self-hosted webhook delivery service built with Go and PostgreSQL. It lets healthy recipients keep receiving events when another recipient slows down, and tracks each delivery through retries and worker crashes.
 
-The V7 core is designed for a trusted operator running a private service. The examples use synthetic payments. There is no public signup, arbitrary URL submission, payment processing or claim of production usage.
+[Run the short demo](#run-the-short-demo) · [Architecture](#how-delivery-works) · [Performance study](benchmarks/README.adoc) · [Recovery walkthrough](docs/runbooks/private.adoc)
+
+## What happens when delivery goes wrong?
+
+These results come from synthetic payment workloads on a single host.
+
+- **One merchant slows down.** With four worker slots, [fair scheduling](docs/adr/fleet.adoc) cut healthy merchants’ p95 wait for a first attempt from **1.73 s to 21–26 ms** compared with dispatching in due-time order. Overall throughput fell, and Relay refused more submissions for the slow merchant.
+- **A worker dies after the receiver commits.** In each of two crash tests, a replacement worker retried three deliveries after their leases expired. The receiver handled **248 HTTP requests** and [deduplicated retries](docs/receiver.adoc) so each of the **245 events** took effect once.
+- **Independent verification.** After the queues drained, the verifier matched all **23,598 expected deliveries** across [38 recorded runs](benchmarks/v7-local.jsonl) to distinct effects in the receiver database.
+
+## How delivery works
+
+A publisher submits an event to one operator-approved endpoint or to the matching subscriptions of **one recipient**. Relay returns `202 Accepted` after PostgreSQL commits the event, exact outbound body bytes and every delivery intent. Separate workers sign and deliver each target independently.
+
+Relay is designed for a trusted operator running a private service. There is no public signup, arbitrary URL submission or payment processing.
 
 ```mermaid
 flowchart LR
@@ -41,7 +55,7 @@ Watch one merchant acknowledge while another returns 429. The recovering merchan
 | Repeat the study | `make study DEMO_PYTHON=.dev/demo-env/bin/python` |
 | Review the recovery assumptions and performance criteria | [V6 upgrade and restore decisions](docs/adr/operation.adoc) and [V7 measurement plan](benchmarks/protocol.adoc) |
 
-In the [synthetic study](benchmarks/README.adoc), 25,740 submissions produced 22,908 accepted events and 2,832 quota refusals. All 23,598 delivery obligations eventually matched distinct receiver effects. At 80 submissions/s for 18 seconds a single four-slot worker had 75 and 73 deliveries unfinished at cutoff. With two workers sharing four slots the same workload had one unfinished in each run. The second process also adds database connections.
+In the [synthetic study](benchmarks/README.adoc), Relay accepted 22,908 of 25,740 submissions and refused 2,832 due to quotas. Some events had multiple targets, so accepted events generated 23,598 deliveries. At 80 submissions/s for 18 seconds a single four-slot worker had 75 and 73 deliveries unfinished at cutoff. With two workers sharing four slots the same workload had one unfinished in each run. The second process also adds database connections.
 
 The private deployment and all benchmarks share one host. A PostgreSQL restart preserves committed data with durable storage intact. Losing the disk requires a separate backup. The [restore drill](benchmarks/v6-recovery.json) used another cluster on the same disk. Operational costs include PostgreSQL connections, queue scans, retained data, signing-key distribution and backup verification. PostgreSQL provides the durable handoff and scheduler coordination directly. [Architecture decisions](docs/adr/foundation.adoc) cover the tradeoffs. Kafka and Redis are optional and absent from this release.
 
