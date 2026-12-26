@@ -39,7 +39,7 @@ Watch one merchant acknowledge while another returns 429. The recovering merchan
 | Exercise the compatible upgrade and both restore cases | `make recovery DEMO_PYTHON=.dev/demo-env/bin/python` with full Git history, GnuPG, OpenSSL and curl |
 | Check the 38 recorded load runs | `python3 benchmarks/report.py` and the [performance study](benchmarks/README.adoc) |
 | Repeat the study | `make study DEMO_PYTHON=.dev/demo-env/bin/python` |
-| Review the tested claims and boundaries | [V6 operations](docs/stages/V6.md) and [V7 release](docs/stages/V7.md) |
+| Review the recovery assumptions and performance criteria | [V6 upgrade and restore decisions](docs/adr/operation.adoc) and [V7 measurement plan](benchmarks/protocol.adoc) |
 
 In the [synthetic study](benchmarks/README.adoc), 25,740 submissions produced 22,908 accepted events and 2,832 quota refusals. All 23,598 delivery obligations eventually matched distinct receiver effects. At 80 submissions/s for 18 seconds a single four-slot worker had 75 and 73 deliveries unfinished at cutoff. With two workers sharing four slots the same workload had one unfinished in each run. The second process also adds database connections.
 
@@ -57,7 +57,7 @@ In the [recorded failure run](benchmarks/v1-v2-local.json), all 41 payments were
 
 ## Run a local service
 
-On Linux, install the Go version in `go.mod`, Make, OpenSSL and Docker Compose. Initialize the development database and apply the schema.
+On Linux, install the Go version in `go.mod`, Make, OpenSSL, Docker Compose, Python 3.9+ and curl. Initialize the development database and apply the schema.
 
 ```sh
 scripts/dev-init
@@ -66,7 +66,29 @@ make build
 bin/relay migrate
 ```
 
-This local development path uses a shared database owner. For an existing database, follow the [upgrade instructions](docs/runbooks/private.adoc) or stop older roles before migration. Schema 6 adds the eligibility timestamp. If crossing schema 4, allow space for a copy of retained payloads. Start the API, worker and receiver using the [local fixture walkthrough](docs/stages/V1.md#operate-the-local-fixture). The API listens on `127.0.0.1:8080` and the worker on `127.0.0.1:8081`. Both expose `/livez`, `/readyz` and `/metrics`. Use matching `RELAY_PROFILE` settings across roles and the CLI.
+This local development path uses a shared database owner. For an existing database, follow the [upgrade instructions](docs/runbooks/private.adoc) or stop older roles before migration. Schema 6 adds the eligibility timestamp. If crossing schema 4, allow space for a copy of retained payloads.
+
+Create a project and signing key for the [local receiver](demo/fixture.py). Run these commands and the subscription example below in the same shell.
+
+```sh
+umask 077
+export RELAY_SIGNING_ROOT="$PWD/.dev/signing"
+export RELAY_FIXTURE_PEERS=127.0.0.1:18090
+project=$(bin/relay operator project)
+recipient=$(bin/relay operator recipient "$project")
+key=$(python3 -c 'import uuid; print(uuid.uuid4())')
+mkdir -p "$RELAY_SIGNING_ROOT/$project"
+export DEMO_SIGNING_FILE="$RELAY_SIGNING_ROOT/$project/$key"
+openssl rand -base64 32 > "$DEMO_SIGNING_FILE"
+endpoint=$(bin/relay operator endpoint "$project" "$recipient" "$key" http://127.0.0.1:18090/hook)
+bin/relay operator issue "$project" > .dev/token
+python3 demo/fixture.py & receiver=$!
+bin/relay api & api=$!
+bin/relay worker & worker=$!
+curl --retry 4 --retry-connrefused -fsS http://127.0.0.1:8080/readyz
+```
+
+The API listens on `127.0.0.1:8080` and the worker on `127.0.0.1:8081`. Both expose `/livez`, `/readyz` and `/metrics`. Use matching `RELAY_PROFILE` settings across roles and the CLI. After the examples, stop the processes with `kill "$api" "$worker" "$receiver"`.
 
 ## Choose the delivery targets
 
@@ -101,10 +123,10 @@ Schedule repeated bounded cleanup passes per project. Payloads expire after seve
 
 | Guide | What it covers |
 | --- | --- |
-| [Delivery contract](docs/contract.adoc) and [diagnostics](docs/stages/V2.md#diagnostics) | Admission, signing, retries and telemetry |
-| [V3 fleet](docs/stages/V3.md) | Connection budget, lease fencing and [measured isolation costs](benchmarks/v3-local.jsonl) |
-| [V4 operations](docs/stages/V4.md) | Disable, cancel, rotate, revoke, redrive and cleanup |
-| [V5 routing](docs/stages/V5.md) | Snapshot semantics, merchant projections and [fan-out measurements](benchmarks/v5-local.jsonl) |
+| [Delivery contract](docs/contract.adoc) and [incident runbook](docs/runbooks/private.adoc) | Admission, signing, retries and diagnostics |
+| [V3 fleet](docs/adr/fleet.adoc) | Connection budget, lease fencing and [measured isolation costs](benchmarks/v3-local.jsonl) |
+| [V4 operator lifecycle](docs/adr/lifecycle.adoc) | Key rotation, revocation, redrive and cleanup |
+| [V5 routing](docs/adr/routing.adoc) | Subscription snapshots, target limits and [fan-out measurements](benchmarks/v5-local.jsonl) |
 
 ## Development checks
 
